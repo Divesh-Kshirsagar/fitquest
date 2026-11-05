@@ -1,0 +1,594 @@
+%=============================================================================
+% FitQuest camera-ready manuscript
+% Grenze Scientific Society conference format: A4, two columns, 9 pt body
+% Compile: ..\tools\tectonic.exe FitQuest_Camera_Ready_Final.tex
+%=============================================================================
+\documentclass[9pt,a4paper,twocolumn]{extarticle}
+
+\usepackage[a4paper,top=3.25cm,bottom=3.25cm,left=3cm,right=2.5cm,columnsep=1.27cm]{geometry}
+\usepackage{mathptmx}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage{url}
+\usepackage{microtype}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\Alph{subsection}}
+\renewcommand{\thetable}{\Roman{table}}
+\setcounter{secnumdepth}{2}
+
+\makeatletter
+\renewcommand{\p@subsection}{\thesection-}
+\makeatother
+
+\titleformat{\section}
+  {\normalfont\fontsize{10}{12}\selectfont\centering\scshape}
+  {\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{12pt}{6pt}
+\titleformat{\subsection}
+  {\normalfont\fontsize{10}{12}\selectfont\itshape}
+  {\thesubsection.}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{6pt}{3pt}
+\titleformat{\paragraph}[runin]
+  {\normalfont\itshape}{}{0em}{}
+\titlespacing*{\paragraph}{0pt}{4pt}{0.5em}
+
+\captionsetup{font={footnotesize},labelfont=sc,labelsep=period,
+              justification=centering,skip=3pt}
+\captionsetup[table]{position=above}
+\captionsetup[figure]{position=below,name=Fig.}
+\setlength{\tabcolsep}{3pt}
+\setlist{nosep,leftmargin=1.1em,topsep=2pt,itemsep=1pt}
+\renewcommand{\arraystretch}{1.0}
+\newcommand{\tabfont}{\fontsize{8}{9.3}\selectfont}
+
+% A monochrome, source-contained architecture diagram. Dashed borders denote
+% boundaries that are experimental, external, or proposed rather than deployed
+% as part of the implemented core.
+\newcommand{\archdiagram}{%
+\setlength{\fboxsep}{4pt}%
+\begin{minipage}{0.96\columnwidth}\centering\tabfont
+\fbox{\parbox{0.88\columnwidth}{\centering\textbf{Implemented Android client}\\
+Kotlin, Compose, Room, MapLibre/MapTiler, H3}}\\[-1pt]
+$\downarrow$ authenticated REST and WebSocket $\downarrow$\\[-1pt]
+\fbox{\parbox{0.88\columnwidth}{\centering\textbf{Implemented modular FastAPI application}\\
+run sync, territory, map, coaching, account scope}}\\[-1pt]
+$\downarrow$ SQLModel and Alembic $\downarrow$\\[-1pt]
+\fbox{\parbox{0.88\columnwidth}{\centering\textbf{Implemented Supabase PostgreSQL}\\
+account data, territory state, pgvector/HNSW retrieval}}\\[3pt]
+\begin{tabular}{|p{0.39\columnwidth}|p{0.39\columnwidth}|}\hline
+\textbf{Offline experiment} & \textbf{External boundary}\\
+Synthetic XGBoost study & ERC-721 ownership interface\\\hline
+\multicolumn{2}{|p{0.82\columnwidth}|}{\centering\textbf{Proposed scale-out:} distributed log and independently scaled services}\\\hline
+\end{tabular}
+\end{minipage}}
+
+\begin{document}
+
+\twocolumn[
+\begin{center}
+{\fontsize{20}{23}\selectfont
+FitQuest: A Privacy-Aware Territory-Based Gamified Fitness System with
+Retrieval-Grounded Coaching\par}
+\vspace{6pt}
+
+{\fontsize{10}{12}\selectfont
+Anuradha Hiwase\textsuperscript{1}\quad Om Ingle\textsuperscript{1}\quad
+Divesh Kshirsagar\textsuperscript{1}\quad Atul Thakre\textsuperscript{1}\\[2pt]
+Anuj Bolewar\textsuperscript{1}\quad Khushi Vegad\textsuperscript{1}\par}
+\vspace{4pt}
+
+{\fontsize{9}{11}\selectfont
+\textsuperscript{1}Department of Computer Science and Engineering
+(Artificial Intelligence and Machine Learning),\\ Yeshwantrao Chavan College
+of Engineering, Nagpur, Maharashtra, India\par}
+\vspace{3pt}
+
+{\fontsize{9}{11}\selectfont
+Email: anuradhahiwase01@gmail.com, omingle71@gmail.com,
+divesh.kshirsagar42@gmail.com,\\ atulthakrelrat3094@gmail.com,
+bolewara@gmail.com, khushivegad12@gmail.com\par}
+\end{center}
+\vspace{5pt}
+]
+
+\textbf{\textit{Abstract}}---\textit{FitQuest is a mobile fitness system that
+turns walking into contests over a hexagonal map while limiting the precision
+of location retained in activity records. The implemented core combines an
+Android/Kotlin client, a modular FastAPI backend, and Supabase PostgreSQL.
+Locations used for run synchronization are converted on-device to H3
+resolution-10 cells; the server stores cell identifiers and step counts rather
+than coordinate tracks. Unowned cells are claimed, owned cells reinforced, and
+rival cells transferred only when a challenger exceeds the recorded defence
+score. Runtime coaching uses rule-derived activity context, dense retrieval
+from six curated public-health documents, and constrained language-model
+generation. An independently maintained ERC-721-oriented subsystem is retained
+behind an explicit ownership interface, but is not required for the core game.
+Separately, a reproducible XGBoost feasibility study on 5,400 synthetic daily
+records predicts whether at least two of the next three days fall below 1,000
+steps. At a validation-selected threshold of 0.27, it obtains 0.913 test ROC-AUC
+versus 0.795 for a persistence baseline
+($n=510$), with 0.738 precision and 0.929 recall. These results validate the
+experimental pipeline, not real-user effectiveness.}
+
+\vspace{3pt}
+\textbf{\textit{Index Terms}}---Gamification, H3 geospatial indexing, mobile
+health, privacy-aware computing, retrieval-augmented generation, territory
+ownership, XGBoost.
+
+\section{Introduction}
+
+Insufficient physical activity remains a major public-health concern, and the
+World Health Organization recommends sustained aerobic and
+muscle-strengthening activity across adulthood \cite{bull}. Mobile applications
+can reduce barriers to measurement and feedback, but measurement alone does not
+ensure durable participation. Reviews of gamification report heterogeneous
+outcomes across contexts \cite{hamari}, while a meta-analysis of randomized
+trials found benefits for physical activity alongside a continuing need to
+understand durability and design mechanisms \cite{mazeas}. FitQuest explores
+one such mechanism: persistent, contestable territory earned through walking.
+
+Location-based play creates a second design problem. A map must know enough
+about movement to update game state, yet precise longitudinal traces can reveal
+routines even after obvious identifiers are removed \cite{demontjoye}. FitQuest
+therefore applies spatial quantization before run records cross the mobile
+boundary. This reduces retained precision, but it is not presented as
+anonymity: cell sequences remain sensitive, and map viewport queries still
+contain bounding coordinates. The design goal is data minimization with an
+explicit residual-risk statement rather than an absolute privacy claim.
+
+A third problem is timely, evidence-bounded coaching. Personalized mobile-health
+interventions use a wide range of behavioural and machine-learning strategies,
+and current evidence is better characterized as a developing design space than
+as proof that any single model guarantees adherence \cite{brons}. FitQuest
+separates two paths that are easily conflated: the live system uses deterministic
+rules to identify a coaching context and retrieval-augmented generation to
+compose a response; an offline XGBoost experiment asks whether synthetic
+activity histories contain a learnable signal for near-term disengagement,
+defined as at least two sub-1,000-step days in the next three. No human trial or
+clinical outcome is claimed.
+
+The contributions of this paper are fourfold:
+\begin{enumerate}[label=\arabic*)]
+\item an implemented territory loop that maps per-cell walking volume to claim,
+reinforcement, failed challenge, and transfer outcomes;
+\item a privacy-aware run-record design using on-device H3 conversion, coupled
+with an explicit account of what cell quantization does and does not protect;
+\item an implemented, authenticated coaching path that combines real account and
+activity context with dense retrieval over curated public-health material; and
+\item a reproducible synthetic-data study that evaluates disengagement
+prediction with time-aware splits and reports its negative as well as positive
+findings.
+\end{enumerate}
+The paper also specifies the boundary to an independently maintained
+ERC-721-oriented ownership subsystem and labels distributed event streaming and
+service decomposition as proposed evolution rather than current deployment.
+
+\section{Related Work}\label{sec:related}
+
+\subsection{Gamification and Location-Based Activity}
+Gamification is not a single intervention: points, competition, progression,
+and narrative can produce different effects depending on context and duration
+\cite{hamari}. Evidence synthesized for physical-activity applications suggests
+that game elements can support activity, while study heterogeneity and
+short follow-up limit broad causal claims \cite{mazeas}. Large-scale analysis of
+Pok\'emon GO observed a short-term activity increase after adoption
+\cite{althoff}, illustrating the motivational potential of location-based play
+without establishing long-term retention. Qualitative work on location-based
+mobile games also shows that mobility and territoriality shape how participants
+perceive urban space \cite{papangelis}. FitQuest uses these findings as design
+motivation, not as evidence that its own territory mechanic has already changed
+behaviour.
+
+\subsection{Spatial Abstraction and Privacy}
+Human mobility data are highly distinctive \cite{demontjoye}. H3 partitions the
+globe into hierarchical hexagonal cells and supports deterministic conversion
+between coordinates, indexes, neighborhoods, and boundaries \cite{h3}. This is
+useful for minimizing the precision of stored game events, but an H3 identifier
+still reveals a geographic region and a sequence of identifiers can disclose a
+route. Differential privacy provides a distinct formal framework based on
+randomized mechanisms and a measurable privacy budget \cite{dwork}; simple cell
+quantization does not satisfy that definition. We therefore use
+\emph{privacy-aware} to describe the FitQuest boundary.
+
+\subsection{Personalized Coaching and Retrieval}
+Personalized activity coaching spans rule systems, recommender methods, and
+learned predictors \cite{brons}. Retrieval-augmented generation (RAG) grounds a
+generator in selected source passages rather than relying only on model
+parameters \cite{lewis}; surveys emphasize that retrieval quality, attribution,
+and evaluation remain open design concerns \cite{gao}. FitQuest applies this
+pattern to a small curated corpus and deliberately does not report an invented
+``RAG accuracy'' or human-quality score. XGBoost provides the separate offline
+prediction model because gradient-boosted trees handle heterogeneous tabular
+features and nonlinear interactions efficiently \cite{chen}.
+
+\subsection{Tokenized Ownership}
+ERC-721 defines a common interface for non-fungible token identity, ownership,
+and transfer \cite{erc721}. Token standards can make ownership independently
+queryable, but the standard alone does not prove deployment, decentralization,
+security, cost, or availability for a particular application. FitQuest treats
+ERC-721 ownership as an external optional subsystem. The mobile game and server
+territory state remain usable when that subsystem is absent.
+
+\section{System Design and Methodology}\label{sec:design}
+
+\subsection{Architecture and Evidence Boundaries}
+Fig.~\ref{fig:architecture} separates the implemented core from the offline
+experiment, the external ownership boundary, and proposed scale-out. The mobile
+client records activity and converts positions to H3 indexes. Authenticated REST
+requests synchronize completed runs and retrieve map/account state; a WebSocket
+channel can deliver coaching messages. A single modular FastAPI application
+contains domain modules for runs, territory, maps, users, retrieval, and
+coaching. SQLModel/SQLAlchemy and Alembic connect those modules to Supabase
+PostgreSQL, while pgvector supports retrieval.
+
+\begin{figure}[t]
+\centering
+\archdiagram
+\caption{FitQuest architecture and evidence boundaries. Solid boxes form the
+implemented core; the lower regions are explicitly experimental, external, or
+proposed.}
+\label{fig:architecture}
+\end{figure}
+
+The core is a modular monolith, not deployed microservices. Coaching and
+territory events are dispatched in-process. A distributed log such as Kafka and
+independently deployable consumers are a future scaling path only. This
+classification matters because architectural intent must not be reported as a
+measurement of a system that has not been deployed.
+
+\subsection{Territory State Transitions}\label{sec:territory}
+A completed run carries a map from H3 cell identifier to the number of steps
+recorded in that cell. The server evaluates each entry against the current
+owner and integer defence score. Table~\ref{tab:territory} lists the complete
+implemented transition set. An unowned cell is claimed by the first submitted
+activity. Revisiting one's own cell adds the new steps to its defence. A rival
+acquires the cell only when the submitted steps strictly exceed the existing
+defence; equality therefore leaves ownership unchanged. On transfer, the old
+defence is replaced by the challenger's submitted steps. The corresponding XP
+awards are 50, 10, 100, and 0.
+
+\begin{table}[t]
+\centering
+\caption{Implemented Territory Transitions}
+\label{tab:territory}
+\tabfont
+\begin{tabular}{|p{2.00cm}|p{3.65cm}|p{0.72cm}|}
+\hline
+\textbf{Cell state} & \textbf{Server transition} & \textbf{XP}\\ \hline
+Unowned & Claim; defence becomes submitted steps & 50\\ \hline
+Owned by caller & Add submitted steps to defence & 10\\ \hline
+Rival; steps $>$ defence & Transfer; defence becomes challenger steps & 100\\ \hline
+Rival; steps $\leq$ defence & Preserve owner and defence & 0\\ \hline
+\end{tabular}
+\end{table}
+
+This mechanism uses only state already available during run synchronization and
+is deterministic under the database transaction. Dwell thresholds, attack
+damage, territory health, and time-based decay are not deployed and are not
+used in the analysis. They remain possible design variants, but adding them
+would alter both incentives and the server state machine and therefore requires
+separate evaluation.
+
+\subsection{H3 Boundary and Residual Risk}\label{sec:privacy}
+The Android capture path requests high-accuracy location updates at
+approximately two-second intervals and maps each fix to H3 resolution 10. The
+persistent synchronization record contains cell identifiers and per-cell step
+counts, not a coordinate-by-coordinate track. At this resolution, the H3
+reference tables report a mean cell area of approximately 0.0150 km$^2$ and a
+mean edge length of approximately 75.9 m \cite{h3}. A useful dimensionless way
+to compare cell scale with positioning uncertainty is
+\begin{equation}
+A(r)=\frac{L(r)}{\sigma_{\mathrm{GPS}}},
+\end{equation}
+where $L(r)$ is the mean cell edge length at resolution $r$ and
+$\sigma_{\mathrm{GPS}}$ is an assumed linear positioning uncertainty. An
+illustrative 3--5 m assumption yields roughly 15--25 times the uncertainty; this
+is an interpretation, not a measured privacy guarantee.
+
+\begin{table}[t]
+\centering
+\caption{Location Representation and Qualifications}
+\label{tab:privacy}
+\tabfont
+\begin{tabular}{|p{1.82cm}|p{2.12cm}|p{2.48cm}|}
+\hline
+\textbf{Item} & \textbf{Current value} & \textbf{Qualification}\\ \hline
+H3 resolution & 10 & Fixed in capture path\\ \hline
+Mean cell area & 0.0150 km$^2$ & H3 reference average\\ \hline
+Mean edge length & 75.9 m & H3 reference average\\ \hline
+Run-sync location & Cell ID plus steps & No precise track in payload\\ \hline
+Map viewport & Coordinate bounds & Latitude/longitude exception\\ \hline
+Privacy effect & Within-cell quantization & Not anonymity or differential privacy\\ \hline
+\end{tabular}
+\end{table}
+
+The boundary reduces precision only for the stated persistent run path. The map
+endpoint receives a viewport bounding box so that it can return visible
+territory, and network or platform services may process coordinates as part of
+location acquisition. Furthermore, repeated cell sequences can support
+inference about home, work, or routine. Appropriate operational controls
+therefore include account scoping, transport protection, retention limits, and
+careful treatment of exported cell histories.
+
+\subsection{Runtime Coaching Pipeline}\label{sec:coach}
+Runtime coaching begins with authenticated account context: lifetime activity,
+recent runs, and territory state. Deterministic rules classify that context into
+a coaching situation; XGBoost is not used in this live trigger path. The context
+is embedded with \texttt{gemini-embedding-001} at 1,536 dimensions. PostgreSQL
+pgvector searches an HNSW cosine index over six curated WHO/CDC-derived
+public-health documents. Up to four chunks above a 0.50 similarity threshold are
+passed to a grounded prompt, and the language model composes a concise message
+constrained by the retrieved material and known user state.
+
+The API validates the generated output and returns whether retrieval supplied
+grounding. A context fingerprint provides an in-process response cache; failed
+provider responses are not cached. The corpus is intentionally small, and no
+formal human evaluation, hallucination rate, or clinical efficacy measurement
+is claimed. The architecture supports replacing providers without changing the
+stored 1,536-dimensional schema only when the replacement obeys that contract.
+
+\subsection{Authentication and Ownership Boundaries}
+The Android client authenticates through Supabase. The backend accepts bearer
+tokens only after ES256 signature verification against published JSON Web Key
+Sets and enforces issuer, audience, expiry, and subject claims. Private
+operations derive their account scope from the verified subject rather than a
+client-supplied user identifier. Shared map and leaderboard responses can expose
+state according to endpoint semantics, so account scoping should not be
+misstated as making every territory record private.
+
+The ownership interface is optional and deliberately narrow: mint or register a
+territory token, query ownership, and request a transfer. An independently
+maintained design uses ERC-721 semantics, but the audited core repository does
+not contain verifiable Solidity sources, deployment addresses, receipts, gas
+measurements, or end-to-end capture-to-mint evidence. Accordingly, this paper
+makes no contract-coverage, chain-latency, transaction-cost, or deployment
+claim. The boundary is a decoupling decision, not evidence that integration has
+already been completed.
+
+\section{Implementation}\label{sec:implementation}
+
+\subsection{Android Client}
+The Android client is written in Kotlin with Jetpack Compose. Room stores local
+profile state, completed sessions, quests, achievements, and synchronization
+status so a completed run is saved before any network attempt. Fused Location
+Provider supplies positions to the capture path, H3 Core produces cell indexes,
+and MapLibre Native renders territory over a MapTiler basemap. During an active
+session, the client accumulates steps by cell; on completion it submits the
+cell-to-step map and reconciles provisional local rewards with the authoritative
+server response. Unsynchronized sessions remain locally identifiable rather
+than being presented as server-confirmed state.
+
+\subsection{Backend and Data Layer}
+The Python backend is one FastAPI process organized into domain modules. Its
+synchronous SQLModel/SQLAlchemy data layer targets Supabase PostgreSQL, and
+Alembic revisions define schema evolution. Run identifiers make synchronization
+replay-aware, preventing the same completed run from awarding territory and XP
+again. REST serves account, run, map, leaderboard, recommendation, and coaching
+operations; WebSocket delivery reuses the same authenticated context for live
+coaching. In-process triggers and caching keep the current deployment simple,
+while the module boundaries leave a path to later decomposition.
+
+PostgreSQL stores account and territory state as well as the six-document RAG
+corpus and 1,536-dimensional vectors. An HNSW cosine index supports retrieval.
+Provider secrets remain backend configuration and are not placed in the Android
+application. The current implementation does not include Kafka, Redis caching,
+a backend password database, HS256 token verification, or a deployed service
+mesh. These absences are stated because each would materially change the threat
+model and operational claims.
+
+\section{Experimental Evaluation}\label{sec:evaluation}
+
+\subsection{Question and Dataset}
+The experiment asks whether a tabular model can identify synthetic user-days
+followed by near-term disengagement. It does not evaluate territory capture,
+coaching effectiveness, or clinical outcomes. The generator produces 30
+simulated users over 180 days, yielding 5,400 daily records and 21 historical
+features. Features summarize prior activity and goals without using future
+observations. The binary target, \texttt{inactive\_next\_3d}, is positive when
+at least two of days $D+1$ through $D+3$ contain fewer than 1,000 steps.
+
+Records are ordered in time and divided into training, validation, and test
+periods. A three-day embargo separates adjacent partitions so a target window
+cannot cross into the next split. The decision threshold is selected on the
+validation period and then frozen at 0.27. The final test period contains 510
+records. Training is deterministic: random seed 42, one XGBoost thread, 200
+fixed boosting rounds, and no early stopping. A persistence baseline provides a
+non-learned comparison using recent inactivity state.
+
+\subsection{Results}
+Table~\ref{tab:ml} reports the held-out results. The XGBoost model reaches 0.913
+ROC-AUC and 0.909 PR-AUC, compared with 0.795 ROC-AUC for persistence. At the
+frozen threshold, the confusion matrix is TP=222, FP=79, TN=192, and FN=17.
+These counts produce 0.812 accuracy, 0.738 precision, 0.929 recall, 0.708
+specificity, and 0.822 F1. The high recall is paired with 79 false positives, an
+important cost if predictions are later used to trigger interventions.
+
+\begin{table}[t]
+\centering
+\caption{Synthetic Disengagement Prediction on the Test Split}
+\label{tab:ml}
+\tabfont
+\begin{tabular}{|p{2.50cm}|p{1.30cm}|p{2.50cm}|}
+\hline
+\textbf{Measure} & \textbf{Value} & \textbf{Evidence boundary}\\ \hline
+Test records & 510 & Synthetic user-days\\ \hline
+Frozen threshold & 0.27 & Selected on validation only\\ \hline
+ROC-AUC & 0.913 & Persistence baseline: 0.795\\ \hline
+PR-AUC & 0.909 & XGBoost test split\\ \hline
+Accuracy & 0.812 & TP 222, FP 79, TN 192, FN 17\\ \hline
+Precision / recall & 0.738 / 0.929 & Threshold-dependent\\ \hline
+Specificity / F1 & 0.708 / 0.822 & Threshold-dependent\\ \hline
+Balanced accuracy & 0.819 & Synthetic test split\\ \hline
+MCC / Brier score & 0.647 / 0.118 & Association / calibration\\ \hline
+\end{tabular}
+\end{table}
+
+The validation-to-test ROC-AUC difference is 0.018. Gain importance is
+concentrated in \texttt{goal\_steps} (0.382) and
+\texttt{steps\_7d\_avg} (0.325), together about 71\% of total gain. Individual
+territorial features contribute little in this synthetic dataset. That negative
+result limits the claim: the experiment supports the feasibility of a general
+activity-history predictor, but it does not show that territory mechanics add
+predictive value. Nor does a deterministic synthetic benchmark establish
+transportability to real users, whose missingness, seasonality, device habits,
+and responses to coaching can differ substantially from the generator.
+
+\subsection{Reproducibility and Scope}
+The pipeline fixes data generation, split rules, threshold selection, training
+seed, thread count, and boosting rounds. Reporting the confusion matrix allows
+the threshold-dependent measures to be recomputed. The experiment is therefore
+reproducible as a software feasibility check. It is not a prospective study,
+and no participants, consent process, retention outcome, or between-group
+effect is reported. A valid next evaluation requires a preregistered target,
+ethics review where applicable, participant-level separation, and comparison
+against both non-personalized coaching and a no-message condition.
+
+\section{Discussion and Limitations}\label{sec:discussion}
+
+\subsection{What the Current Evidence Supports}
+FitQuest demonstrates that a territory game can be implemented with compact
+server state: an owner, a defence score, and deterministic transitions derived
+from per-cell steps. The Android-to-FastAPI path, account-scoped synchronization,
+H3 quantization, and retrieval-grounded coaching are implemented components.
+The synthetic XGBoost result shows that the experimental pipeline can recover a
+strong simulated disengagement signal relative to persistence. These are
+engineering and feasibility findings; they do not establish sustained physical
+activity, health benefit, or superiority over another application.
+
+The separation between runtime rules and offline prediction reduces a common
+source of overclaiming. Rules determine live coaching context today. XGBoost is
+a candidate future timing signal that must first be retrained and validated on
+appropriately governed real-world data. Likewise, the ERC-721-oriented boundary
+describes how optional ownership can be decoupled from core territory state; it
+does not demonstrate a deployed or audited contract system.
+
+\subsection{Privacy and Security Limits}
+Cell quantization reduces stored spatial precision but does not hide which cell
+was visited. Resolution 10 can still be sensitive, and sequences can reconstruct
+routines. Viewport bounds form a separate coordinate-bearing request. The system
+therefore needs retention controls, access logging, transport security, and a
+clear user-facing explanation of shared territory semantics. Stronger future
+options include coarser or adaptive resolution, delayed aggregation, release
+thresholds, and formally analyzed randomization; each trades game responsiveness
+against disclosure risk.
+
+The token-verification path enforces asymmetric signatures and core claims, but
+this paper reports no penetration test, formal audit, regulatory certification,
+or production-concurrency benchmark. The OWASP API Security Top 10 provides a
+useful future assessment framework \cite{owasp}, not evidence that assessment
+has already occurred. The small coaching corpus and dependence on external
+model providers create availability, drift, and content-quality risks. Output
+validation and grounded prompts reduce some failure modes but do not replace
+expert and user evaluation.
+
+\subsection{Validity and Deployment Limits}
+Synthetic users are generated from assumptions chosen by the developers, so
+model performance can reflect those assumptions. Feature importance is not a
+causal explanation, and the dominant goal and recent-step variables may be
+artifacts of the simulator. The 510-record test split is sufficient to reproduce
+the reported calculations but not to characterize demographic or device-level
+variation. No real-user engagement study was available for this paper.
+
+The backend currently runs as a single modular process with in-process events
+and caching. Its production load characteristics are not characterized.
+Distributed streaming and independent services should be introduced only after
+measurements identify contention or reliability needs. Finally, external
+blockchain artifacts were outside the audited core; end-to-end mint, query, and
+transfer behaviour remains future integration work.
+
+\section{Conclusion and Future Work}\label{sec:conclusion}
+
+FitQuest combines an implemented step-denominated territory loop, on-device H3
+quantization for persistent run records, authenticated FastAPI/PostgreSQL
+services, and retrieval-grounded coaching. A separate synthetic study reaches
+0.913 test ROC-AUC for the defined next-three-day disengagement target against a
+0.795 persistence baseline, while also showing that territorial features add little
+individually under the simulator. The evidence supports a functional system and
+a reproducible experimental pipeline, not real-user effectiveness.
+
+Future work will conduct an ethics-appropriate longitudinal study, evaluate
+retrieval coverage and coaching faithfulness with human review, measure privacy
+and assignment stability on repeated routes, and test the optional ownership
+interface using independently verifiable contract and transaction artifacts.
+Load testing should precede any move to Kafka or independently deployed
+services. Model development should use participant-separated real data and
+assess calibration, subgroup performance, intervention burden, and sustained
+outcomes.
+
+\section*{Acknowledgment}
+The authors thank the Department of Computer Science and Engineering
+(Artificial Intelligence and Machine Learning), Yeshwantrao Chavan College of
+Engineering, for institutional support.
+
+\begin{thebibliography}{99}
+\fontsize{9}{9.6}\selectfont
+\setlength{\itemsep}{0pt}
+
+\bibitem{bull} F. C. Bull et al., ``World Health Organization 2020 guidelines on
+physical activity and sedentary behaviour,'' \emph{Brit. J. Sports Med.},
+vol.~54, no.~24, pp.~1451--1462, 2020, doi: 10.1136/bjsports-2020-102955.
+
+\bibitem{hamari} J. Hamari, J. Koivisto, and H. Sarsa, ``Does gamification
+work? A literature review of empirical studies on gamification,'' in
+\emph{Proc. 47th Hawaii Int. Conf. Syst. Sci.}, 2014, pp.~3025--3034,
+doi: 10.1109/HICSS.2014.377.
+
+\bibitem{mazeas} A. Mazeas, M. Duclos, B. Pereira, and A. Chalabaev,
+``Evaluating the effectiveness of gamification on physical activity: systematic
+review and meta-analysis of randomized controlled trials,'' \emph{J. Med.
+Internet Res.}, vol.~24, no.~1, e26779, 2022, doi: 10.2196/26779.
+
+\bibitem{demontjoye} Y.-A. de Montjoye, C. A. Hidalgo, M. Verleysen, and
+V. D. Blondel, ``Unique in the crowd: the privacy bounds of human mobility,''
+\emph{Sci. Rep.}, vol.~3, art.~1376, 2013, doi: 10.1038/srep01376.
+
+\bibitem{brons} A. Brons, S. Wang, B. Visser, B. Kr\"ose, S. Bakkes, and
+R. Veltkamp, ``Machine learning methods to personalize persuasive strategies in
+mHealth interventions that promote physical activity: scoping review and
+categorization overview,'' \emph{J. Med. Internet Res.}, vol.~26, e47774, 2024,
+doi: 10.2196/47774.
+
+\bibitem{althoff} T. Althoff, R. W. White, and E. Horvitz, ``Influence of
+Pok\'emon Go on physical activity: study and implications,'' \emph{J. Med.
+Internet Res.}, vol.~18, no.~12, e315, 2016, doi: 10.2196/jmir.6759.
+
+\bibitem{papangelis} K. Papangelis et al., ``Conquering the city: understanding
+perceptions of mobility and human territoriality in location-based mobile
+games,'' \emph{Proc. ACM Interact. Mob. Wearable Ubiquitous Technol.}, vol.~1,
+no.~3, art.~90, 2017, doi: 10.1145/3130955.
+
+\bibitem{h3} Uber Technologies, ``H3: hexagonal hierarchical geospatial indexing
+system,'' [Online]. Available: \url{https://h3geo.org}. Accessed: Nov. 5, 2026.
+
+\bibitem{dwork} C. Dwork, ``Differential privacy: a survey of results,'' in
+\emph{Theory and Applications of Models of Computation}, 2008, pp.~1--19,
+doi: 10.1007/978-3-540-79228-4\_1.
+
+\bibitem{lewis} P. Lewis et al., ``Retrieval-augmented generation for
+knowledge-intensive NLP tasks,'' in \emph{Adv. Neural Inf. Process. Syst.},
+vol.~33, 2020, pp.~9459--9474.
+
+\bibitem{gao} Y. Gao et al., ``Retrieval-augmented generation for large language
+models: a survey,'' arXiv:2312.10997, 2023.
+
+\bibitem{chen} T. Chen and C. Guestrin, ``XGBoost: a scalable tree boosting
+system,'' in \emph{Proc. 22nd ACM SIGKDD Int. Conf. Knowl. Discov. Data Min.},
+2016, pp.~785--794, doi: 10.1145/2939672.2939785.
+
+\bibitem{erc721} W. Entriken, D. Shirley, J. Evans, and N. Sachs, ``ERC-721:
+non-fungible token standard,'' Ethereum Improvement Proposals, EIP-721, 2018.
+[Online]. Available: \url{https://eips.ethereum.org/EIPS/eip-721}.
+
+\bibitem{owasp} OWASP Foundation, ``OWASP API Security Top 10---2023,'' 2023.
+[Online]. Available: \url{https://owasp.org/API-Security/}. Accessed: Nov. 5,
+2026.
+
+\end{thebibliography}
+\end{document}
