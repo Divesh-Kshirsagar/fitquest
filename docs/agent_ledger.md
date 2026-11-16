@@ -1214,6 +1214,434 @@
   remains open on: (a) the mid-run account-switch path, untested on device; (b) whether the coordinator's
   fail-open should become fail-fast; (c) migration 0004, unchanged blocker.
 
+## [2026-10-14 13:20] - Task: Runtime-configurable backend URL (Gate B implementation + Gate C verification)
+
+- **Objective:** Make the Android app's backend base URL changeable without rebuilding the APK, so
+  that a Railway move (a renamed service, a new project, a custom domain) does not require a new
+  distribution. Delivered as an owner-approved design (Gate A), implemented here (Gate B) and verified
+  locally (Gate C). Also corrected a verified defect found during the Gate A inspection: the `railway`
+  flavour's compiled `BACKEND_BASE_URL` named `fitquest-api-production.up.railway.app`, a host that no
+  longer exists (`/health` → 404, body `{"status":"error","code":404,"message":"Application not found"}`),
+  so the shipped default was a dead server. Corrected to `fitquestv1-production.up.railway.app`
+  (verified live: `/health` 200, `/api/v1/leaderboard` → `{"detail":"Not authenticated"}`).
+- **Assumptions Declared:**
+  - Supabase is reached by hand-built Retrofit clients (no SDK, and no PostgREST usage before this
+    change), and the publishable anon key is already in `BuildConfig` — so the config read is a second
+    Retrofit client over an existing dependency, not a new dependency, and needs no session.
+  - `internal` Kotlin visibility is module-wide and the unit tests are an associated compilation of
+    `main`, so `core.config` may use `core.auth`'s internal URL helpers and the tests may construct
+    `SupabaseBackendConfigSource`'s internal constructor.
+  - Android release builds cannot reach `http://` at all (`src/debug/AndroidManifest.xml` sets
+    `usesCleartextTraffic="true"` only for debug), so accepting a cleartext override in a release build
+    would replace a working URL with one that cannot connect.
+  - Koin resolves `get()` against the **declared** parameter type — the cause of three prior launch
+    crashes in this module. Every new binding was registered under the type its consumers declare.
+  - The `app_config` table **does not exist**. A missing table must therefore read as a *failed lookup*
+    (keep what is in force), never as "the operator withdrew the URL" (which clears the cache).
+- **Modifications Matrix:**
+  - Added `apps/app/fitquest/src/main/java/com/example/mobileapp/core/config/`:
+    `BackendUrlPolicy.kt`, `BackendEndpoint.kt`, `BackendConfigCache.kt`, `BackendConfigSource.kt`,
+    `SupabaseBackendConfigSource.kt`, `BackendConfigResolver.kt`.
+  - Added `core/network/BackendBaseUrlInterceptor.kt`; `core/auth/SupabaseProjectUrl.kt`;
+    `core/auth/SupabaseApiKey.kt`.
+  - Modified `core/network/FitQuestApiClient.kt` (new `endpoint` parameter, rewriter registered first),
+    `core/network/CoachingWsClient.kt` (`url: String` → `urlProvider: () -> String`, read per connect),
+    `core/auth/SupabaseAuthClient.kt` and `core/auth/SupabaseAuthApi.kt` (the moved/duplicated helpers
+    and the orphaned KDoc removed; behaviour unchanged).
+  - Modified `di/AppModule.kt` (5 new bindings + the allowlist/remote-enabled helpers +
+    `REMOTE_CONFIG_ENABLED_IN_RELEASE`), `FitQuestApp.kt` (one guarded `start()`), `MainActivity.kt`
+    (`awaitResolved()` at the top of `resolveStartScreen`),
+    `apps/app/fitquest/build.gradle.kts` (3 new per-flavour fields + the corrected railway URL),
+    `apps/app/.env.example` (BACKEND_BASE_URL is flavour-scoped; how to set and withdraw the row).
+  - Added tests: `core/config/BackendUrlPolicyTest.kt` (20), `core/config/BackendConfigResolverTest.kt`
+    (22), `core/config/SupabaseBackendConfigSourceTest.kt` (10),
+    `core/network/BackendBaseUrlInterceptorTest.kt` (10); extended `core/network/CoachingWsClientTest.kt`
+    (+2: a changed URL is picked up by the next connect and by a reconnect) and `di/AppModuleGraphTest.kt`
+    (+1: the endpoint binding). `CoachingWsClientTest`'s helper was migrated to `urlProvider`.
+  - Added ADR `docs/docs/config/0001-runtime-backend-url.md`; appended `docs/agent_ledger.md`;
+    updated the dynamic section and the topology/requirements blocks of `.agent-context.md`.
+  - **Not** modified: `docs/notes.md` (owner-owned), the session/refresh/account-scope code.
+- **Decision Logic:**
+  - **A Supabase table, not an Edge Function.** The value is public by construction (it is in every APK
+    and an unauthenticated `curl` returns it), so a function's indirection buys no confidentiality while
+    costing a second deployable artifact, a Deno runtime and a deploy step in the exact workflow the
+    feature exists to remove. Supabase is also the only candidate whose address is *already* compiled in
+    and which needs **no session** to read — `GET /api/v1/config` on our own backend would need the
+    backend URL to fetch the backend URL, and a gist/CDN would be one more provider to keep alive.
+  - **The policy is the feature's security boundary, so it is compiled in and runs on every candidate.**
+    A remote value decides which host receives every request's `Authorization: Bearer <user token>`;
+    unchecked, it is a token-exfiltration primitive, not a misconfiguration. Hence https-only (where
+    cleartext is off), no userinfo/query/fragment/non-default port, plus a host allowlist that is
+    **never fetched**, so it cannot be widened by the same channel it constrains. `.up.railway.app`
+    (suffix, proper subdomain only) so an ordinary Railway rename still needs no new APK.
+  - **The rewriter, not an injected URL.** Retrofit fixes its base URL at construction and `FitQuestApi`
+    is a Koin singleton, so an injected URL would have changed six fetcher constructors and their tests
+    to serve one string and — worse — made correctness rest on an invisible invariant ("nothing may
+    resolve `FitQuestApi` before the config does"). A violation would not fail loudly; it would silently
+    pin whatever URL the client happened to be built with. One interceptor means an early request (from
+    `MainActivity.onStart`) simply uses the compiled or cached URL and the next one uses the refreshed
+    one. **No request can pin anything.**
+  - **Two objects where one would do.** `BackendEndpoint` (Context-free, read by the transports) is
+    deliberately split from `BackendConfigResolver` (needs disk, network and a `Context`), because
+    `AppModuleGraphTest` builds the real module with **no** Context — the test that exists because a DI
+    wiring mistake once killed the app on launch. Putting the Context-dependent cache on the
+    `FitQuestApi` resolution path would have broken it.
+  - **Cache-first and synchronous at construction**, so the right host is in force before any coroutine,
+    screen or request and an offline launch is unaffected; then **one background refresh per process**,
+    skipped inside a 10-minute TTL so a burst of relaunches is not a burst of requests. Only the
+    **first-ever** resolution waits on the network, bounded at 3 s.
+  - **Three outcomes, not two.** "A URL", "answered with no override" and "could not answer" are
+    different, and collapsing the last two into one `null` is the tempting simplification that is wrong:
+    it makes "the operator removed the URL" and "the phone is in a lift" indistinguishable. A withdrawn
+    override resets to the compiled default and clears the cache; a failed lookup changes nothing. The
+    difference is carried by the type system — a failed lookup throws.
+  - **Fixed during implementation, twice, in my own new code.** (a) The first `BackendConfigResolver`
+    draft carried dead code (an unused `isStale` behind `@Suppress("unused")`, and a sealed
+    `Answer`/`Answered`/`Unreachable` hierarchy) — rewritten so failures `return` early and the TTL lives
+    where it does real work. (b) `refresh()` was documented as single-flight but was only *serialized*:
+    two concurrent callers would each fetch. That is not hypothetical — `FitQuestApp`'s `start()` and
+    the first `awaitResolved()` fire milliseconds apart, and the first-ever launch is exactly the case
+    where neither has a cache. Fixed with an attempt counter sampled **before** the lock (reading it
+    under the lock would see the in-flight attempt's own increment and fetch again), pinned by a test
+    that asserts two concurrent callers make one request.
+  - **Staged release rollout as a Kotlin constant.** `BACKEND_REMOTE_CONFIG_ENABLED` is per flavour
+    (true only for `railway`); `REMOTE_CONFIG_ENABLED_IN_RELEASE` is `false` so no release build honours
+    a remote value yet. Deliberately not a per-build-type `buildConfigField`: AGP merges build-config
+    fields with the product flavour winning over the build type, so the override would not reliably
+    apply, and a value whose precedence has to be remembered is a value that will eventually be read
+    wrong.
+- **Result Status:**
+  - `:app:testLocalDebugUnitTest` — **396 passed, 0 failed, 0 errors, 0 skipped** (44 suites).
+  - `:app:testRailwayDebugUnitTest` — **396 passed, 0 failed, 0 errors, 0 skipped** (44 suites).
+    The previous baseline in this ledger was 279, so this adds 62 tests in `core/config` +
+    `core/network`, plus 2 in `CoachingWsClientTest` and 1 in `AppModuleGraphTest`.
+  - `:app:assembleRailwayDebug` — **BUILD SUCCESSFUL**, `app-railway-debug.apk` 74,156,126 bytes. The
+    generated BuildConfig confirms
+    `BACKEND_BASE_URL=https://fitquestv1-production.up.railway.app/`,
+    `ALLOWED_BACKEND_HOSTS=".up.railway.app"`, `BACKEND_ALLOWS_INSECURE=false`,
+    `BACKEND_REMOTE_CONFIG_ENABLED=true`.
+  - One compile error was hit and fixed on the way: the throwing-cache case in
+    `BackendConfigResolverTest` passed an anonymous `BackendConfigCache` where the harness declared
+    `FakeCache`; the harness parameter was widened to the interface.
+  - **Impact statement:** Supabase objects created: **NONE**. Migrations run: **NONE**. Git operations
+    (add/commit/push): **NONE — refused under Gate D**, so AGENTS.md §6's commit requirement is
+    explicitly deferred to the owner's approval and every file above is merely modified-or-untracked in
+    the working tree. Deploys: **NONE**. Device installs: **NONE**. Production data touched: **NONE**.
+    Backend suite not run (no backend file changed). Secrets printed: **NONE**.
+  - **Deferred to the owner (Gate D), in order:** (1) create the `app_config` table, its `anon` SELECT
+    policy and its `CHECK (value ~ '^https://')` constraint — the dashboard-vs-Alembic question (Q4) was
+    raised in Gate A and **never settled**, so nothing was chosen here; (2) commit the working tree;
+    (3) device verification of a live override, then flipping `REMOTE_CONFIG_ENABLED_IN_RELEASE`.
+
+## [2026-10-14 13:44] - Task: Gate D — the `app_config` Alembic migration (0005)
+
+- **Objective:** Implement the owner-approved Alembic approach for the runtime-config table behind
+  the runtime-configurable backend URL: revision `0005` creating `public.app_config` with its CHECK,
+  seed row, RLS, policy and grants; a focused SQLite test; the KDoc correction that named the regex
+  spelling of the constraint; and the protocol documentation. No database was touched.
+- **Assumptions Declared:**
+  - The target database is at revision `0004`, linear, single head, and `public.app_config` does not
+    exist — read-only verification from the preceding Gate D preparation report (PostgreSQL 17.6 via
+    the Supavisor pooler; `alembic_version` = `0004`; zero rows in `information_schema.tables` for
+    `app_config`). Nothing re-queried it this turn.
+  - PostgreSQL's default ACL on `public` grants `anon`/`authenticated` `arwdDxtm` on a newly created
+    table (from the same report), which is why the migration revokes before granting.
+  - The test suite's `DATABASE_URL` is SQLite and three existing modules run `upgrade head` /
+    `downgrade base` against it, so `0005` must be portable DDL and every PostgreSQL-only statement
+    must be dialect-guarded. Both ends of every existing migration test are pinned to absolute
+    revisions, so a new head cannot silently re-point them.
+  - `https://fitquestv1-production.up.railway.app/` is the intended production backend (the corrected
+    `railway` BuildConfig value). Not verified live — no network calls were made.
+- **Modifications Matrix:**
+  - `apps/api/alembic/versions/0005_app_config.py` — **created.** Revision `0005`,
+    `down_revision = "0004"`.
+  - `apps/api/tests/test_migration_0005.py` — **created.** Two focused SQLite tests.
+  - `apps/app/fitquest/src/main/java/com/example/mobileapp/core/config/SupabaseBackendConfigSource.kt`
+    — **modified.** KDoc only: the table's constraint is now described as
+    `CHECK (value LIKE 'https://%')` (migration `0005`) with the reason for the `LIKE` spelling. No
+    code, signature or behaviour change.
+  - `docs/docs/config/0002-app-config-table.md` — **created.** ADR for the schema decision.
+  - `docs/agent_ledger.md`, `.agent-context.md`, `docs/todo.md`, `docs/requirements.md` — **modified**
+    (this record, the durable requirement, and the branch working files).
+  - Nothing else: no `apps/api/app/**` file, no Android source besides that comment, no
+    `alembic/env.py`, no `alembic.ini`.
+- **Decision Logic:**
+  - **The migration, not the dashboard.** The repository owns this schema through Alembic at
+    `0004` with no divergence, and the SQLite test path runs `upgrade head`, so a migration is
+    reproducible in every environment and exercised on every test run, while a dashboard change is
+    reproducible nowhere and exercised nowhere. Recorded in the ADR with its counter-argument.
+  - **`LIKE 'https://%'` rather than `~ '^https://'`.** Identical prefix test on PostgreSQL, but it is
+    the one spelling that also parses on SQLite. `~` is the bitwise-NOT operator there, so the regex
+    form would have taken down the suite's `upgrade head` — a real deployment-facing failure found
+    before it could happen, not a stylistic preference.
+  - **Dialect-guarded PostgreSQL operations, in the `0003` idiom.** `ENABLE ROW LEVEL SECURITY`, the
+    `REVOKE`/`GRANT` pair and `CREATE POLICY` are wrapped in `if is_postgresql:`; the table, its CHECK
+    and the seed run on both dialects, so the SQLite path proves the portable half and the offline
+    PostgreSQL render proves the rest.
+  - **`REVOKE ALL` before `GRANT SELECT`, explicitly.** A new table inherits `arwdDxtm` for
+    `anon`/`authenticated` from Supabase's default ACL. RLS with no write policy already denies those
+    writes, but revoking as well makes the denial hold at the privilege layer, so a later policy edit
+    cannot re-open a write path the client must never have. `service_role`/`postgres` keep theirs —
+    they are the trusted server-side roles, and the owner bypasses RLS.
+  - **Deliberately no `FORCE ROW LEVEL SECURITY`.** It would subject the owner — the role the
+    dashboard and SQL editor use — to a SELECT-only policy and lock the operator out of maintaining
+    the row.
+  - **`INSERT … ON CONFLICT (key) DO NOTHING`.** Re-running must never overwrite a value an operator
+    has already chosen, which is the "does not overwrite existing configuration unexpectedly"
+    requirement expressed in SQL rather than in a comment.
+  - **`server_default` chosen per dialect** (`NOW()` on PostgreSQL, per the reviewed spec;
+    `CURRENT_TIMESTAMP` on SQLite, which has no `NOW()` and rejects a bare function call as a DEFAULT).
+  - **The table stays out of `SQLModel.metadata`.** Nothing in the API queries it, and a model whose
+    CHECK is PostgreSQL-shaped would change what `SQLModel.metadata.create_all` builds in the SQLite
+    tests. The cost — `--autogenerate` would propose dropping it — is written into the migration
+    docstring and the ADR rather than left to be discovered.
+  - **Literals, not bind parameters, in the seed.** So `upgrade head --sql` renders offline; both
+    values are module constants with no quotes in them and neither is ever read from settings.
+  - **The re-run test exists** because the application gate is an operator typing a command whose
+    failure mode (a dropped connection) is exactly when they would re-issue it.
+- **Result Status:**
+  - `pytest tests/test_migration_0005.py tests/test_migration_0004.py tests/test_rag.py
+    tests/test_runs_telemetry.py -k "migration or userdailyactivity or upgrade"` — **6 passed,
+    41 deselected, 0 failed, 0 errors** in 25.11s. The four pre-existing tests are the ones that run
+    `upgrade head` and `downgrade base` on SQLite, so they are also the proof that adding a new head
+    did not disturb the chain (`test_rag.py` walks `0005 → 0002`, `test_runs_telemetry.py` walks
+    `head → base`).
+  - `alembic upgrade head --sql` rendered offline against a credential-free PostgreSQL URL —
+    exit 0, and the `0005` block is exactly: `CREATE TABLE app_config (key TEXT NOT NULL, value TEXT
+    NOT NULL, updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() NOT NULL, CONSTRAINT pk_app_config
+    PRIMARY KEY (key), CONSTRAINT ck_app_config_value_https CHECK (value LIKE 'https://%'))`, then the
+    seed `INSERT … ON CONFLICT (key) DO NOTHING`, then `ALTER TABLE … ENABLE ROW LEVEL SECURITY`,
+    `REVOKE ALL PRIVILEGES … FROM anon, authenticated`, `GRANT SELECT …`, `CREATE POLICY
+    app_config_public_read … USING (true)`. No statement in the block touches any other table.
+  - `[not verified]` The PostgreSQL RLS/policy/grant outcome. There is no PostgreSQL in the test
+    suite and applying `0005` is the next, separately-approved gate; the catalog queries that will
+    prove it are recorded in `docs/docs/config/0002-app-config-table.md`.
+  - The Android suite was **not** re-run: the only Android change is a KDoc comment, which cannot
+    affect compilation semantics. Baseline remains 396/396 on both flavours from the previous entry.
+  - **Impact statement:** Supabase objects created: **NONE**. Migrations applied: **NONE** — the
+    target database is still at `0004` and `public.app_config` still does not exist. Alembic run
+    against a live database: **NONE** (the only alembic invocations were the SQLite test path and the
+    offline `--sql` render, which opens no connection). Git operations: **NONE — the owner's Gate D
+    hold forbids commit/push**, so AGENTS.md §6's commit requirement is deferred again and every file
+    above is modified-or-untracked in the working tree. Release remote config: **still disabled**
+    (`REMOTE_CONFIG_ENABLED_IN_RELEASE = false`). Deploys: **NONE**. Device installs: **NONE**.
+    Production data touched: **NONE**. Secrets printed: **NONE**.
+  - **Deferred to the owner, in order:** (1) apply `0005` to Supabase and run the verification
+    queries + the Android read; (2) commit the working tree; (3) device-verify a live override, then
+    flip `REMOTE_CONFIG_ENABLED_IN_RELEASE`.
+
+## [2026-10-14 14:06] - Task: Gate E preflight — the `app_config` change set and the revision chain
+
+- **Objective:** Confirm the Gate D change set contains only expected files and that nothing unrelated
+  was touched, confirm revision `0005` follows `0004` on a single head, and prepare the
+  database-application checklist. Verification only: no live database operation.
+- **Assumptions Declared:**
+  - "The reviewed report" is the Gate D preparation report's §4a plus the ADR
+    `docs/docs/config/0002-app-config-table.md`, both written before the file existed.
+  - A file's mtime is an adequate witness for *provenance* — the question is whether anything outside
+    the task set was modified, and timestamps answer that without re-reading the tree.
+  - `alembic heads` and `alembic history` read the script directory only and open no connection; no
+    `DATABASE_URL` was supplied to them.
+- **Modifications Matrix:** `.agent-context.md` and `docs/agent_ledger.md` — protocol bookkeeping for
+  this turn. **No code, migration, test, ADR or branch-working file changed.** No new files.
+- **Decision Logic:** The check the owner asked for is one of provenance, so it was answered with
+  mtimes rather than by re-reading files or re-running tests (nothing has changed since the 6-test
+  green run, so re-running would prove nothing new). The chain was confirmed with `alembic heads` and
+  `alembic history` rather than by re-reading all five migration files, because those two commands
+  print the authoritative resolved graph — a duplicate or missing `down_revision` would show up as two
+  heads, which is exactly the failure the check exists to catch. The migration was then read in full
+  and compared line by line against the reviewed report, because "the migration differs from the
+  reviewed report" is a stop condition and only a verbatim comparison settles it.
+- **Result Status:**
+  - **Working tree:** exactly the 8 expected paths for this work — 3 new files, 4 protocol documents,
+    1 Android comment — and 0 unexpected. Task files carry
+    `10-14 13:37–13:53`; the runtime-URL branch's Android files carry `11:40–11:49`; the tree's
+    unrelated entries (`FITQUEST_PAPER_REVISION_PLAN.md`, `paper/`, `tools/`, the auth/SignUp work)
+    carry `09-17`/`09-22` and were not touched. No stray artifacts (no `.db`, `.tmp` or render files).
+    The unrelated entries are pre-existing owner work, present before this branch's work began; they
+    are not part of this change set and were left alone.
+  - **Chain:** `alembic heads` → `0005 (head)`, one head. `alembic history` →
+    `<base> -> 0001 -> 0002 -> 0003 -> 0004 -> 0005`. The file itself declares
+    `revision = "0005"`, `down_revision = "0004"`.
+  - **Report conformance:** the migration is **functionally identical** to the reviewed report — same
+    revision link, same constants, same three columns and NOT NULLs, same `pk_app_config` /
+    `ck_app_config_value_https` names, same `LIKE 'https://%'` spelling, same per-dialect
+    `server_default`, same `ON CONFLICT (key) DO NOTHING` seed, same guarded RLS / `REVOKE ALL` /
+    `GRANT SELECT` / single `FOR SELECT` policy, same single-statement `downgrade`. The only
+    differences are **comments**: the docstring gained the pre-apply existence check with the
+    `alembic stamp 0005` remediation, and the CHECK comment records that SQLite's `LIKE` is
+    case-insensitive for ASCII. No stop condition triggered.
+  - Tests re-run: **none** — nothing changed since the 6-test green run, so a re-run would prove
+    nothing. Postgres-side RLS/policy/grant outcome remains **unverified** by design until the apply
+    gate.
+  - **Impact statement:** Supabase connections: **NONE**. SQL executed: **NONE**. Alembic against a
+    live database: **NONE** (only `heads`/`history`, which read files). Git operations: **NONE**.
+    Release remote config: **still disabled**. Credentials or URLs printed: **NONE**.
+  - **Deferred:** the apply gate itself (`alembic upgrade head` + the catalog/REST/device
+    verification), then the commit, then `REMOTE_CONFIG_ENABLED_IN_RELEASE`.
+
+## [2026-10-14 14:41] - Task: Gate E — applied migration 0005 to Supabase and verified it
+
+- **Objective:** Apply the reviewed revision `0005_app_config` to the intended Supabase database and
+  verify the resulting schema, RLS, grants and PostgREST behaviour. Owner-authorized: live database
+  apply + verification only; no commit, deploy or release-config change.
+- **Assumptions Declared:**
+  - The target is the database named by the repository-root `.env` — the only `DATABASE_URL` in the
+    repository, on the Supavisor pooler (the direct `db.<ref>` host is unreachable from this machine),
+    `current_database = postgres`, `current_user = postgres` (not a superuser), 11 public base tables
+    and `alembic_version = 0004`. Identity was established from those facts with **nothing** about the
+    URL, host, user or credential printed.
+  - The Android anon key is publishable by design and identifies the project rather than a user, so
+    using it for the REST verification is the same request the APK makes; it was read from
+    `apps/app/.env` at run time and never printed.
+  - `has_table_privilege` reporting is the authoritative privilege-layer answer, and a `42501` from
+    PostgREST confirms it on the wire.
+- **Modifications Matrix:**
+  - **Database (production project):** revision `0004 → 0005`; created `public.app_config` with
+    `pk_app_config` and `ck_app_config_value_https`; seeded one `backend_base_url` row; enabled RLS;
+    revoked the inherited `anon`/`authenticated` table privileges and granted SELECT; created the
+    single policy `app_config_public_read`. No other table, policy, grant or row was touched.
+  - `docs/agent_ledger.md`, `.agent-context.md` — this record and the durable requirement.
+  - `%TEMP%\fq_gate_e_db.py`, `%TEMP%\fq_gate_e_rest.py` — two throwaway verification drivers outside
+    the repository, both deleted after use. **No repository file other than the two protocol
+    documents was modified this turn.**
+- **Decision Logic:**
+  - **Hard preflight gate before any DDL.** The driver refused to apply anything unless
+    `alembic_version` was exactly `['0004']` *and* `public.app_config` did not exist — the two stop
+    conditions the owner named — so a wrong target or a pre-existing table would have aborted with no
+    statement sent. It also captured the table list before and after and failed loudly if anything
+    other than `app_config` appeared or disappeared, which is the mechanical version of "no unexpected
+    schema change".
+  - **The migration was applied, not hand-rolled**, exactly as reviewed: the same `alembic upgrade
+    head` from `apps/api` with `DATABASE_URL` in the environment. No SQL Editor, no `stamp`, no
+    improvised repair.
+  - **The CHECK was proved enforced, not merely present.** A probe INSERT of
+    `('__gate_e_probe__','http://nope.example.com/')` was attempted and refused (`IntegrityError`,
+    `23514`, `ck_app_config_value_https`); it ran inside `engine.begin()`, so the refusal rolled back
+    and left nothing behind — the row count was re-checked afterwards and is still 1.
+  - **Write probes were chosen so they cannot damage anything even if security is broken.** The PATCH
+    and DELETE targeted `key=eq.__gate_e_probe__`, which does not exist, so a permissive server would
+    have changed zero rows; the POST used the same probe key; and the row set was re-read afterwards
+    to prove the seeded row is byte-identical. No production value was ever at risk from the test.
+  - **Denial is at the privilege layer, which is the stronger of the two gates.** All three write
+    probes returned `401` with Postgres `42501 permission denied for table app_config` and a hint to
+    grant the privilege — i.e. the `REVOKE ALL` decided it before RLS was consulted. The single
+    SELECT policy remains the row-level gate for reads.
+  - **No schema-cache reload was needed**, so the reload procedure was not invoked: the very first
+    PostgREST GET after the DDL returned `200`, not the `404 … schema cache` that would have required
+    `NOTIFY pgrst, 'reload schema'`. Nothing was loosened to make a test pass.
+- **Result Status:** every check the owner listed passed.
+  - Preflight: `alembic_version = ['0004']`, `public.app_config exists = 0` → proceeded.
+  - Apply: `alembic upgrade head` **returncode 0**, `Running upgrade 0004 -> 0005`.
+  - Revision: `['0005']`. Tables added `['app_config']`, removed `[]`.
+  - Schema: `key text NOT NULL`, `value text NOT NULL`, `updated_at timestamp with time zone NOT NULL
+    DEFAULT now()`; `PRIMARY KEY (key)`; `CHECK ((value ~~ 'https://%'::text))`.
+  - Seed: exactly one row — `backend_base_url` = `https://fitquestv1-production.up.railway.app/` with a
+    non-null `updated_at`.
+  - Security: `relrowsecurity = true`, `relforcerowsecurity = false`; exactly one policy
+    (`app_config_public_read`, `SELECT`, `{anon,authenticated}`, `qual = true`); policies on every
+    other public table still **0**, i.e. nothing elsewhere was altered. `anon` and `authenticated`:
+    `SELECT = true`, `INSERT/UPDATE/DELETE = false`. `service_role` keeps all four, by design.
+  - PostgREST, `apikey` header only, no bearer token:
+    `GET /rest/v1/app_config?key=eq.backend_base_url&select=value` → **200**
+    `[{"value":"https://fitquestv1-production.up.railway.app/"}]` — the JSON array the Android DTO
+    parses. `PATCH`/`DELETE`/`POST` → **401 / 42501**, and the row set afterwards is still exactly the
+    seeded row. **PASS.**
+  - **Impact statement:** the only production change is the additive revision `0005` described above.
+    No existing table, policy, grant or row was modified or dropped. No `stamp`, no downgrade, no
+    retry against another database. **No Git operations** (no commit, push, branch) — AGENTS.md §6's
+    commit requirement stays deferred under the owner's hold. Release remote config unchanged
+    (`REMOTE_CONFIG_ENABLED_IN_RELEASE = false`). Deploys: **NONE**. Device installs: **NONE** — the
+    device check was reported as steps, not performed, and is **not** claimed as passed. Secrets or
+    database URLs printed: **NONE**.
+  - **Deferred to the owner:** (1) the on-device HTTP + WebSocket verification with the Railway debug
+    APK; (2) commit the working tree; (3) flip `REMOTE_CONFIG_ENABLED_IN_RELEASE` to `true`.
+
+## [2026-10-14 19:05] - Task: Diagnose the Railway APK's "AI tip unavailable" and make the cause diagnosable
+
+- **Objective:** Diagnose why the AI Tip section shows "AI tip unavailable" on the Railway debug
+  APK while normal backend data and live coaching work; fix only the AI Tip flow; add a focused
+  regression test and run only the relevant tests. Stop before any production environment change
+  and report the exact missing item.
+- **Assumptions Declared:** (1) The displayed string is the error branch at `ui/home/HomeTab.kt:610`,
+  which `CoachFetcher.Outcome.HttpError|NetworkError|MalformedResponse` all collapse into, so the UI
+  text cannot identify the cause. (2) `CoachDisplaySelector` lets a live push override a pull error —
+  a shown error therefore implies no live `coaching_message` reached that process. (3) The Android
+  DTOs are field-for-field identical to the backend schemas, so a parsing mismatch is out of scope.
+  (4) The backend's own 30s provider timeout bounds the server path below the client's 45s read
+  budget. (5) The `.env` values are the same credentials the deployed service uses — only the
+  Railway dashboard can confirm or refute this, so it is stated as an assumption, not a fact.
+- **Modifications Matrix:**
+  - `apps/api/app/modules/coach/llm.py` (modified) — module logger, `_upstream_reason()` helper,
+    sanitized WARNING on both providers' non-200 branches, docstring invariant extended.
+  - `apps/api/tests/test_coach_llm.py` (modified) — `FakeResponse.text`, `logging` import,
+    `test_http_error_log_redacts_key_echoed_by_provider`,
+    `test_agentrouter_http_error_logs_upstream_reason`.
+  - `docs/docs/coaching/0006-llm-provider-failure-diagnostics.md` (created).
+  - `docs/agent_ledger.md`, `.agent-context.md` (this cleanup loop).
+  - Deleted stray artifacts from diagnosis: `.fq_openapi.json`, and the three read-only probe
+    scripts plus their body dump under `%TEMP%`. No other repository file was touched.
+- **Decision Logic:** The trace fixed the failure point at the backend text-generation provider:
+  `HomeTab.kt:610` ← `HttpError(502)` ← `GET /api/v1/coach` ← `coach_endpoint` ←
+  `AgentRouterLLMProvider.generate()`. Reproducing the provider's exact request shape against the
+  configured gateway returned **HTTP 401** in ~0.25s on every attempt, with the body
+  `{"error":{"message":"该令牌已过期 …","type":"new_api_error"}}` ("this token has expired"); a bare
+  `GET /models` with the same credential also 401s, so it is the credential, not the payload, the
+  User-Agent, or the machine. In the same probe Gemini embeddings returned 1536 dims in 0.79s and
+  `GeminiLLMProvider.generate` answered in 1.67s, which isolates the failure to the AgentRouter
+  credential and rules out the provider *class* as the cause. Because the root cause is a credential
+  and the minimal fix is a backend environment change, no code change could restore the AI tip — but
+  the incident exposed a real defect in the flow: the provider raised a status-only error and logged
+  nothing, discarding the body that named the cause, so neither the Railway log nor the 502 detail
+  could distinguish "expired token" from a rate limit. The fix therefore targets diagnosability at
+  the only layer that still holds the body, with the reason kept operator-facing: the raised error
+  (and thus the client-visible detail) stays status-only, preserving the established convention that
+  six existing API tests pin and avoiding exposing third-party gateway internals to the app. The key
+  is redacted before truncation so an echoing body cannot leak it, keeping the module's "keys never
+  appear in errors, logs, or responses" invariant literally true.
+- **Result Status:** `apps/api/.venv` pytest — `tests/test_coach_llm.py` **24 passed** (22 before, +2
+  new); `tests/test_coach_api.py`, `tests/test_coach.py`, `tests/test_coach_cache.py`,
+  `tests/test_coach_grounding.py` **42 passed**, confirming the 502/503/504 mapping and the coach
+  service/cache/prompt/grounding behaviour are unchanged. No real API call is made by any test. No
+  build, deploy, device install, migration, or SQL was run.
+  - **Root cause (reported, not "fixed" by code):** `AGENTIC_API_KEY` in the backend environment is an
+    **expired AgentRouter token**. With `LLM_PROVIDER=agentrouter`, the gateway answers 401 →
+    `LLMProviderError` → the router maps it to **502** → `HttpError(502)` → the generic card. Android
+    is behaving correctly: it refuses to substitute a fake tip.
+  - **Required manual action (owner, not performed — production env change):** supply a valid
+    `AGENTIC_API_KEY`, or set `LLM_PROVIDER=gemini`, in the **Railway service variables** (and the
+    local `.env` for parity). Note the Gemini free tier is quota-limited (~20 generations/day), which
+    is why AgentRouter was introduced — a renewed AgentRouter token is the durable fix.
+  - **Open item requiring dashboard access:** the live-coaching push shares this same provider
+    factory, and `CoachDisplaySelector` lets a live push override a pull error — so a *received* live
+    message and a failing AI-tip card cannot both be true in one app process. The owner's "live
+    coaching works" therefore either predates the token expiry or refers to the socket connection
+    rather than a received message. Settling it requires the Railway service variables
+    (`LLM_PROVIDER`, `AGENTIC_API_KEY`) and the backend log line for a failed push generation.
+  - **Constraints honoured:** no commit, push, deploy, production env change, migration, or Supabase
+    write; no auth, account-scoping, backend-URL or release-config change; no secret or token
+    printed; no hardcoded tip substituted for real AI output; diagnosis used the app's own provider
+    factories only.
+  - **Deferred to the owner:** (1) renew the AgentRouter credential or switch the provider;
+    (2) the on-device HTTP + WebSocket re-verification with the Railway debug APK; (3) commit the
+    working tree (AGENTS.md §6 stays deferred); (4) flip `REMOTE_CONFIG_ENABLED_IN_RELEASE` to `true`.
+
+## [2026-11-05 15:09] - Task: Complete submission-oriented FitQuest thesis revision
+
+- **Objective:** Audit the recovered FitQuest thesis against the fixed implementation/evidence hierarchy, revise the actual DOCX for academic quality and YCCE-compatible formatting, add only evidence-supported figures, preserve the original draft, and produce the requested review, missing-information, and final-validation records.
+- **Assumptions Declared:** Commit `3d15a3d61e5f4b0f80e7af35da776bb348c79d5b` is the reproducible implementation baseline; later dirty workspace changes are supplemental rather than silently part of that baseline. Source proves implementation structure but not present operational health. Test source proves intended coverage unless tied to a dated execution. Unknown student, guide, institutional, approval, and CO–PO/PSO values must remain placeholders. The explicit thesis constraint against Git-state changes overrides the repository's normal commit requirement for this task.
+- **Modifications Matrix:** `FITQUEST_THESIS_REVISED.docx` (created and finalized); `FITQUEST_THESIS_REVIEW_LOG.md`, `FITQUEST_MISSING_INFORMATION.md`, `FITQUEST_FINAL_VALIDATION.md` (created); `.claude/worktrees/fitquest-thesis-draft/docs/thesis/THESIS_TABLE_PLAN.md` and `THESIS_PROGRESS.md` (corrected table inventory); `docs/agent_ledger.md` and `.agent-context.md` (protocol completion records). Temporary generation, validation, Word-finalization, and diagnostic scripts were kept under the session job directory rather than added as project deliverables. No application source file was modified.
+- **Decision Logic:** The original Markdown and DOCX were immutable inputs, and the revised DOCX was generated as a separate file. Claims were bounded by audited source and verified evidence; unsupported pilot, deployment, efficacy, privacy, security, clinical, and marketplace-integration claims were excluded or qualified. Seventeen mechanism-oriented, source-supported figures were inserted with chapter-numbered Word fields and alternative text. A ROC curve was omitted because aggregate AUC values cannot reconstruct one without prediction vectors; the feature-importance chart was limited to the two preserved XGBoost 3.2.0 gain values. Non-conformant inherited field XML and footer relationships were repaired so Microsoft Word could reopen the package. Word then rebuilt page-number footers, updated the TOC and both figure/table lists, repaginated, and saved. The table-control notes were reconciled to the verified inventory: five administrative/front-matter tables plus six formal/appendix tables, eleven total.
+- **Result Status:** Microsoft Word finalized the document as 73 pages, 15,448 words, 1,253 Word-counted paragraphs, 11 tables, 17 inline figures, one TOC, and two caption lists. Independent package/XML validation found 3 logical sections, 11 editable tables, 17 inline figures and media files, 17 `SEQ Figure` fields, all 29 frozen references still cited, and zero failures. Revised SHA-256: `4f3340ce1a1886a7c2fa86e818a21103af89d117868889aea60f2c272386a0db`; preserved original DOCX SHA-256: `f57620e08f372c702d7a26bf6abb210ad68bdfaf82109d16605d5e93a96ac39e`. Final human completion and institutional DOCX-to-PDF inspection remain required. No application tests were run because application code was out of scope and unchanged. Graphify was unavailable (`graphify: command not found`). No Git add, commit, branch, push, or other Git-state mutation was performed, as explicitly required by the thesis task.
+
+## [2026-11-05 16:48] - Task: Add thesis administrative details and audit image placement
+
+- **Objective:** Add only the confirmed student, guide, department, programme, academic-level/year, and submission-year details to `FITQUEST_THESIS_REVISED.docx`; retain all unknown official placeholders; audit paper/project images; and create a comprehensive, source-checked thesis image-placement plan without adding new images or changing application code.
+- **Assumptions Declared:** Om Ingle is the sole submitting thesis student. The other named paper authors are research/project contributors, not additional submitting students. Prof. Anuradha Hiwase's official designation, enrollment number, coordinator/co-guide/examiner information, dates, signatures, city/postal code, affiliation/autonomous wording, logo, and CO–PO/PSO values remain unknown. The 17 images already embedded in the revised thesis are the current authoritative visual set; dated device screenshots are historical evidence rather than proof of present service health.
+- **Modifications Matrix:** `FITQUEST_THESIS_REVISED.docx` (confirmed front-matter details, contributor acknowledgement, certificate/declaration/signature fields, and reconciled Appendix F placeholders); `FITQUEST_THESIS_IMAGE_PLACEMENT_PLAN.md` (created); `FITQUEST_MISSING_INFORMATION.md` (resolved items removed from the outstanding list); `docs/agent_ledger.md` and `.agent-context.md` (completion records). Temporary DOCX inspection/update/validation scripts were stored only under the session job directory. No application source, research-paper source, or original image was modified or deleted.
+- **Decision Logic:** Existing front-matter paragraphs and tables were updated in place to preserve the three-section template and page-number structure. Unknown designations, enrollment, dates, signatures, logo, affiliation, city, and approval fields remain explicit placeholders. The four non-guide/non-student team members were acknowledged only as broader research/project contributors; Prof. Hiwase remains identified as guide and Om Ingle as sole author. The visual audit inspected revised-DOCX package media, paper DOCX/PDF/TeX and extracted figures, 16 dated Android screenshots, architecture/SRS sources, ML evidence, and marketplace assets. Old paper architecture, territory, and coaching rasters were rejected because they contradict the audited implementation; the unsupported pilot chart was excluded. Optional screenshots are restricted to a dated, redacted appendix use. No new image was inserted because the revised thesis already contains the accurate 17-figure set.
+- **Result Status:** Microsoft Word reopened, updated fields/lists, repaginated, and saved the administrative revision: 73 pages, 15,558 words, 1,250 Word-counted paragraphs, 11 tables, 17 inline figures, one TOC, and two caption lists. Structural/package validation passed with 3 sections, 11 tables, 17 figures/media items, and 17 `SEQ Figure` fields. Final DOCX SHA-256: `9cc6713050d12bd7bcc77241ad51f990206b216a56a861e7c5f984a1059d6716`; plan SHA-256: `fc34978c3a5fdc09af4bb37311baa5244a5eb46f0eca1bb6480fdc19ae1592af`. Graphify query was attempted but unavailable (`graphify: command not found`). No Git-state mutation was performed under the task's explicit prohibition.
+
 ## [2026-11-05 18:54] - Task: Produce and verify FitQuest camera-ready paper
 
 - **Objective:** Replace the unsupported prior paper narrative with a truthful camera-ready manuscript, produce the requested DOC, DOCX, TeX, and PDF formats, enforce the eight-page maximum, and record rendered cross-format verification.
@@ -1221,3 +1649,11 @@
 - **Modifications Matrix:** `paper/FitQuest_Camera_Ready_Final.tex` (created canonical manuscript); `paper/FitQuest_Camera_Ready_Final.pdf` (generated six-page TeX rendering); `paper/FitQuest_Camera_Ready_Final.docx` (generated and Word-finalized five-page OOXML manuscript); `paper/FitQuest_Camera_Ready_Final.doc` (generated, reopened, and independently rendered five-page legacy Word document); `paper/tex2docx.py` (created reproducible TeX-to-Word converter with editable architecture diagram and searchable inline mathematics); `FITQUEST_CAMERA_READY_VERIFICATION.md` (created evidence, pagination, visual, font, and hash report); `docs/agent_ledger.md` and `.agent-context.md` (protocol completion records). Temporary PDF exports, page previews, text extractions, and comparison scripts remained under the session job directory; `paper/_template_render.pdf`, generated bytecode, and the transient TeX log were pruned.
 - **Decision Logic:** One evidence-bounded TeX source was used to prevent prose drift across formats. The unsupported pilot was removed, runtime rule/RAG coaching was separated from offline XGBoost, the exact next-three-day target was restored, territory transitions were matched to server behavior, H3 privacy claims were explicitly qualified, and blockchain/Kafka/service decomposition were bounded as external or future work. Word's OMML PDF text map dropped simple italic variables, so inline mathematics was emitted as styled Word runs while display equations retained equation formatting; this preserved visible and searchable `n=510` and `D+1`/`D+3`. A forced final-page TeX column balance was tested but rejected because it introduced a vertical overflow; the clean natural bibliography ending was retained. The requested 7.5–8-page target was not forced because the rendered manuscript is substantively complete at five Word pages/six TeX pages and padding would violate the stated accuracy-first constraint.
 - **Result Status:** Microsoft Word 2019 repaginated DOCX at 5 pages/3,670 words and reopened legacy DOC at 5 pages/3,669 words; the one-word statistic difference is confined to legacy conversion of the display-equation object, with no prose/citation/table/author difference. Tectonic 0.17.0 compiled twice to a 6-page A4 PDF with no TeX errors or overfull boxes; remaining underfull warnings arise from narrow justified columns and compact tables. All 5 DOCX pages, 5 independently rendered DOC pages, and 6 TeX PDF pages were visually inspected: no clipping, placeholder, malformed glyph, table overflow, blank interior column, or printed page number. Citation parity is 14/14. DOCX package integrity and legacy DOC type passed. Word embeds Times New Roman; TeX embeds Nimbus Roman/Latin Modern/Computer Modern substitutions, disclosed in the verification report. `graphify update .` could not run (`graphify unavailable: command not found`). External similarity and AI-content scores remain unverified. Final SHA-256 values are recorded in `FITQUEST_CAMERA_READY_VERIFICATION.md`.
+
+## [2026-11-16 01:45] - Task: Complete final thesis NFT skin integration revision
+
+- **Objective:** Apply the complete `FITQUEST_THESIS_UPDATE_GUIDE.md` and pending-items resolution to the latest revised FitQuest thesis; reconcile the author-confirmed NFT skin integration with the audited application source; incorporate the separately developed TerritoryNFT marketplace without deployment/runtime overclaim; preserve Word formatting; and produce the final DOCX, PDF, revision report and updated review log.
+- **Assumptions Declared:** `FITQUEST_THESIS_REVISED.docx` (SHA-256 `9cc6713050d12bd7bcc77241ad51f990206b216a56a861e7c5f984a1059d6716`) is the latest source because it supersedes the older image-free draft and contains the confirmed administrative details, 17 supported figures and finalized Word fields. Commit `3d15a3d61e5f4b0f80e7af35da776bb348c79d5b` remains the protected reproducible core baseline. The author confirmations outrank source for the supplemental NFT narrative, but they do not establish independent runtime proof. Marketplace configuration/addresses do not establish deployment. The five described marketplace screenshots are unavailable as files and therefore cannot be embedded.
+- **Modifications Matrix:** `thesis_revision_output/FITQUEST_THESIS_FINAL_REVISED.docx` (created); `thesis_revision_output/FITQUEST_THESIS_FINAL.pdf` (created from that DOCX); `thesis_revision_output/SOURCE_BACKUP_FITQUEST_THESIS_REVISED.docx` (created); `thesis_revision_output/FITQUEST_THESIS_REVISION_REPORT.md` (created); `thesis_revision_output/FITQUEST_THESIS_REVIEW_LOG.md` (created from cumulative log); `FITQUEST_THESIS_REVIEW_LOG.md` (appended); `docs/todo.md` and `docs/requirements.md` (branch scope/acceptance records); `docs/agent_ledger.md` and `.agent-context.md` (protocol completion records). Temporary inspection, generation, Word-automation, rendered-page and validation files remained under `%TEMP%`. No application, marketplace, database, migration, environment or deployment file was changed by this task.
+- **Decision Logic:** The key conflict was not silently collapsed. Author confirmation establishes SIWE, backend PostgreSQL linked-wallet/applied-skin state, captured-cell cosmetic skins and optionality; direct source inspection found no SIWE route, wallet/skin schema, NFT Android client call, IPFS artwork loader, skin-bearing viewport payload or MapLibre artwork layer. The thesis therefore calls the bridge **author-confirmed supplemental implementation**, distinct from audited-baseline source and witnessed runtime evidence. The full marketplace source audit established exact routes, Graph-derived owner retrieval plus direct token reads, contracts, mint pipeline and documented addresses, while also surfacing eventual consistency, missing event CID, process-local jobs, stale cache, metadata URI/upload mismatch, admin web/API mismatch, bearer-token logging, stale indexed auction expiry and 50-current-tests-versus-51-documentation limitations. The protected baseline statements were retained. The Room entity count remained six. Five evidence-bounded diagrams were added/replaced, and chapter captions were renumbered sequentially rather than leaving duplicate figure/table numbers.
+- **Result Status:** **PASS.** Word 2019 reopened, updated fields/lists, repaginated and saved the 82-page/18,503-word DOCX, then exported the 82-page A4 PDF. Independent OOXML validation found 3 A4 sections, 851 body paragraphs, 16 editable tables, 19 figures/media files, 19 `SEQ Figure` fields, 11 formal `SEQ Table` fields, alternative text on all drawings, zero comments and zero tracked-change nodes. Text checks found no stale `no operational bridge`, `not achieved`, `blockchain-integrated`, `[PENDING]` or `[AUTHOR TO CONFIRM]` wording. All 82 PDF pages were rendered; complete-contact-sheet and targeted individual-page inspection found no clipping, overlap, broken table, blank interior page, missing figure/caption or malformed glyph. Final hashes: DOCX `9e703f6753b4df80636c6887649a1bad2d42e983ac5736f0bc64830cb68c5bcd`; PDF `d8c66cc284d5b91358225decd105a55893270ef800f43472f77cd87444bf1ba1`; source backup `9cc6713050d12bd7bcc77241ad51f990206b216a56a861e7c5f984a1059d6716`. `graphify query` was attempted but unavailable. No application tests were run because source code was unchanged; no blockchain transaction, deploy, database write or provider call occurred.

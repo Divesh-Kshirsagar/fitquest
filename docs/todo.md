@@ -41,3 +41,41 @@
 - [x] Run `./gradlew :app:test` to ensure all tests pass (57 tasks executed successfully)
 - [x] Verify clean app compilation and zero stub states
 - [x] Update ledger and architecture decision records
+
+---
+
+# Branch Todos: Runtime-Configurable Backend URL (2026-10-14)
+
+Implementation is complete and verified locally; these are the steps that were
+deliberately left for owner approval (Gate D — no Supabase objects, migrations,
+commits, pushes or deploys were performed).
+
+- [x] Design approved (Gate A) and implemented (Gate B): `core/config/`, the request
+      rewriter, `CoachingWsClient.urlProvider`, DI + startup wiring, per-flavour build fields.
+- [x] Gate C verification: `:app:testLocalDebugUnitTest` and `:app:testRailwayDebugUnitTest`
+      both 396 passed / 0 failed; `:app:assembleRailwayDebug` BUILD SUCCESSFUL.
+- [x] Mechanism chosen and the schema written (Gate D, 2026-10-14): **Alembic migration**, not the
+      dashboard — `apps/api/alembic/versions/0005_app_config.py` (`down_revision = "0004"`) with the
+      reviewed schema, the HTTPS-prefix CHECK, the seed row, and the PostgreSQL-only RLS / policy /
+      REVOKE+GRANT steps. SQLite-compatible, pinned by `apps/api/tests/test_migration_0005.py`
+      (2 tests, green) plus the 4 existing tests that run `upgrade head` / `downgrade base`.
+- [ ] **Apply migration `0005` to the Supabase database** and run the verification queries in
+      `docs/docs/config/0002-app-config-table.md` (rows, RLS, exactly one SELECT policy, SELECT-only
+      privileges for `anon`/`authenticated`, the REST read returning the array). Not applied to any
+      database yet: the target is still at `0004` and `public.app_config` does not exist.
+- [ ] Device-verify a live override on a `railway` debug build: the app adopts it, the
+      REST interceptor and the coaching socket both follow it, and an invalid value is ignored
+      while the previous host stays in force.
+- [ ] Flip `REMOTE_CONFIG_ENABLED_IN_RELEASE` in `AppModule.kt` to `true` so release builds
+      honour the remote value.
+- [ ] Commit the working tree (refused under Gate D; AGENTS.md §6 requires a commit per change).
+
+# Branch Todos: Final Thesis NFT Revision (2026-11-16)
+
+- [x] Inventory the thesis, template, guide, resolution, architecture, marketplace source, application source and available visuals.
+- [x] Preserve the selected source thesis and revise a separate editable DOCX.
+- [x] Apply guide items C-01–C-42 with the audited-baseline/supplemental-evidence distinction.
+- [x] Add the NFT authority, wallet/skin state, marketplace and appendix material without fabricating absent implementation details.
+- [x] Refresh Word fields, export the PDF, validate OOXML structure, render all pages and inspect the result.
+- [x] Create the revision report and update the cumulative review log.
+- [ ] Replace remaining institutional placeholders and obtain department approval before official submission.

@@ -59,3 +59,47 @@ This sprint focuses exclusively on completing the frontend application as a stan
 - **R6.2 Run Session Entity & DAO:** Historical run logs (duration, steps, distance, calories, captured hexes list, XP).
 - **R6.3 Daily Quests Entity & DAO:** Local dynamic quests generated per calendar day with progress tracking.
 - **R6.4 Achievement Entity & DAO:** Milestone tracking evaluated after each run session.
+
+---
+
+# Branch Requirements: Runtime-Configurable Backend URL (2026-10-14)
+
+Derived from the owner-approved Gate A design. Acceptance criteria, in the owner's words
+and the design's terms.
+
+- **R7.1 Runtime resolution.** A `railway` build resolves its backend base URL at runtime; changing it
+  must not require rebuilding or redistributing the APK.
+- **R7.2 Separately-sourced configuration.** The value lives in a Supabase configuration source that is
+  separate from user and session tables, and is read with the publishable anon key only — never a
+  service-role key, and with no user bearer token on that request.
+- **R7.3 Validation.** https is enforced where the build forbids cleartext; the host must match an
+  allowlist compiled into the APK; userinfo, query, fragment and non-default ports are refused. A
+  refused value is ignored and the previous value stays in force.
+- **R7.4 No unrelated fallback.** The app never falls back to a development server or to any host other
+  than the cached last-known-good and the compiled default.
+- **R7.5 Ordering.** Configuration is obtained before the backend API can be used, with no circular
+  dependency on the session or on the backend itself.
+- **R7.6 One URL for both transports.** HTTP and WebSocket use the same resolved value.
+- **R7.7 Caching.** The last known-good URL is cached locally (device state, not account state) and is
+  used when the remote source is unavailable.
+- **R7.8 Preserved behaviour.** JWT auth, token refresh, account isolation and the fail-closed
+  account-scope guards are unchanged; both the `local` and `railway` flavours still build.
+- **R7.9 Tests.** Focused unit tests cover URL validation, fetch failures, the cached configuration,
+  remote URL changes, and HTTP/WebSocket consistency.
+- **R7.10 The configuration source is migration-managed (Gate D, 2026-10-14).** The table behind
+  R7.2 is created by a tracked Alembic revision (`0005`), not by hand, and the migration runs on
+  both PostgreSQL and SQLite with every PostgreSQL-only statement guarded. It grants clients read
+  access only — RLS enabled, a single `FOR SELECT` policy for `anon`/`authenticated`, and no
+  INSERT/UPDATE/DELETE policy or privilege — enforces an `https://` prefix, seeds
+  `backend_base_url` without overwriting an existing value, and changes no other table.
+- **R7.11 Release builds stay inert (unchanged by Gate D).** `REMOTE_CONFIG_ENABLED_IN_RELEASE`
+  remains `false`: no release build honours the remote value until device verification is complete.
+
+# Branch Requirements: Final Thesis NFT Revision (2026-11-16)
+
+- **R8.1 Preserve the reproducible baseline.** Commit `3d15a3d61e5f4b0f80e7af35da776bb348c79d5b` remains the audited application baseline and is not rewritten to include post-baseline NFT work.
+- **R8.2 Classify the source conflict.** SIWE, PostgreSQL linked-wallet/applied-skin storage and captured-cell cosmetic skins are author-confirmed supplemental implementation because the inspected Android/FastAPI source does not contain the bridge.
+- **R8.3 Preserve optionality.** NFT skins have no effect on territory, XP or fitness data, and essential fitness functionality does not require cryptocurrency, NFT purchase or public-wallet disclosure.
+- **R8.4 Keep marketplace claims bounded.** Document source-described routes, contracts, addresses and mint flow without claiming deployment, live transactions, a live subgraph or a passing Foundry suite.
+- **R8.5 Preserve Word quality.** The final DOCX remains editable and retains institutional page setup, styles, page numbering, captions, fields, title/front matter and appendix structure; the final PDF must be exported from that DOCX and visually audited.
+- **R8.6 Do not alter application behavior.** This task changes thesis/report/protocol files only and runs no blockchain transaction or deployment operation.
