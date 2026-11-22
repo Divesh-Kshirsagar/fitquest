@@ -103,3 +103,12 @@ and the design's terms.
 - **R8.4 Keep marketplace claims bounded.** Document source-described routes, contracts, addresses and mint flow without claiming deployment, live transactions, a live subgraph or a passing Foundry suite.
 - **R8.5 Preserve Word quality.** The final DOCX remains editable and retains institutional page setup, styles, page numbering, captions, fields, title/front matter and appendix structure; the final PDF must be exported from that DOCX and visually audited.
 - **R8.6 Do not alter application behavior.** This task changes thesis/report/protocol files only and runs no blockchain transaction or deployment operation.
+
+# Branch Requirements: Final Camera-Ready Paper Audit (2026-11-22)
+
+- **R9.1 Evidence hierarchy.** Current application source and stored reproducible experiment artifacts govern implementation and numeric claims; author confirmation may support supplemental implementation wording but not independent test/deployment claims.
+- **R9.2 NFT classification.** The separate marketplace source may be described as implementing ERC-721 ownership/metadata retrieval. SIWE linking, PostgreSQL linked-wallet/applied-skin persistence, and captured-cell artwork must be labelled author-reported supplemental implementation until inspectable source/runtime evidence is supplied.
+- **R9.3 Scientific integrity.** The stored XGBoost metrics may be reported only with synthetic-data qualification and disclosure that validation target windows overlap the first three test dates because there is no validation/test embargo.
+- **R9.4 Scope implementation claims.** Territory transitions are the run-sync state machine, not the only API mutation path; coaching grounding and output validation must not be overstated.
+- **R9.5 Template and deliverables.** The final DOCX/PDF must be A4, two-column, within the documented eight-page maximum, visually inspected page by page, and accompanied by editable TeX and a verification report.
+- **R9.6 No application or infrastructure mutation.** This paper task changes manuscript/report/protocol files only and performs no database write, deploy, blockchain transaction, provider call, or product behavior change.

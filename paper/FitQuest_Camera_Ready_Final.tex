@@ -48,9 +48,9 @@
 \renewcommand{\arraystretch}{1.0}
 \newcommand{\tabfont}{\fontsize{8}{9.3}\selectfont}
 
-% A monochrome, source-contained architecture diagram. Dashed borders denote
-% boundaries that are experimental, external, or proposed rather than deployed
-% as part of the implemented core.
+% A monochrome, source-contained architecture diagram. The lower boxes are
+% explicitly labelled experimental, supplemental/external, or proposed rather
+% than being presented as part of the verified implemented core.
 \newcommand{\archdiagram}{%
 \setlength{\fboxsep}{4pt}%
 \begin{minipage}{0.96\columnwidth}\centering\tabfont
@@ -63,8 +63,8 @@ $\downarrow$ SQLModel and Alembic $\downarrow$\\[-1pt]
 \fbox{\parbox{0.88\columnwidth}{\centering\textbf{Implemented Supabase PostgreSQL}\\
 account data, territory state, pgvector/HNSW retrieval}}\\[3pt]
 \begin{tabular}{|p{0.39\columnwidth}|p{0.39\columnwidth}|}\hline
-\textbf{Offline experiment} & \textbf{External boundary}\\
-Synthetic XGBoost study & ERC-721 ownership interface\\\hline
+\textbf{Offline experiment} & \textbf{Supplemental boundary}\\
+Synthetic XGBoost study & Marketplace ownership; author-reported SIWE/skin bridge\\\hline
 \multicolumn{2}{|p{0.82\columnwidth}|}{\centering\textbf{Proposed scale-out:} distributed log and independently scaled services}\\\hline
 \end{tabular}
 \end{minipage}}
@@ -108,19 +108,23 @@ than coordinate tracks. Unowned cells are claimed, owned cells reinforced, and
 rival cells transferred only when a challenger exceeds the recorded defence
 score. Runtime coaching uses rule-derived activity context, dense retrieval
 from six curated public-health documents, and constrained language-model
-generation. An independently maintained ERC-721-oriented subsystem is retained
-behind an explicit ownership interface, but is not required for the core game.
-Separately, a reproducible XGBoost feasibility study on 5,400 synthetic daily
-records predicts whether at least two of the next three days fall below 1,000
-steps. At a validation-selected threshold of 0.27, it obtains 0.913 test ROC-AUC
-versus 0.795 for a persistence baseline
-($n=510$), with 0.738 precision and 0.929 recall. These results validate the
-experimental pipeline, not real-user effectiveness.}
+generation. A separately maintained ERC-721 marketplace implements ownership
+and metadata retrieval; the authors report a supplemental SIWE-linked cosmetic
+bridge that applies owned NFT artwork to captured cells, but its application
+source and end-to-end execution were unavailable for independent verification.
+The ownership feature is optional and does not affect capture, XP, or fitness
+records. Separately, a reproducible XGBoost feasibility study on 5,400 synthetic
+daily records predicts whether at least two of the next three days fall below
+1,000 steps. At an F1-maximizing validation threshold of 0.27, it obtains 0.913
+test ROC-AUC versus 0.795 for a persistence baseline ($n=510$), with 0.738
+precision and 0.929 recall. These results validate the experimental pipeline,
+not real-user effectiveness; validation target windows overlap the first three
+test dates.}
 
 \vspace{3pt}
 \textbf{\textit{Index Terms}}---Gamification, H3 geospatial indexing, mobile
-health, privacy-aware computing, retrieval-augmented generation, territory
-ownership, XGBoost.
+health, non-fungible token cosmetics, privacy-aware computing,
+retrieval-augmented generation, territory ownership, XGBoost.
 
 \section{Introduction}
 
@@ -163,12 +167,13 @@ with an explicit account of what cell quantization does and does not protect;
 \item an implemented, authenticated coaching path that combines real account and
 activity context with dense retrieval over curated public-health material; and
 \item a reproducible synthetic-data study that evaluates disengagement
-prediction with time-aware splits and reports its negative as well as positive
-findings.
+prediction with chronological splits and reports its negative as well as
+positive findings.
 \end{enumerate}
-The paper also specifies the boundary to an independently maintained
-ERC-721-oriented ownership subsystem and labels distributed event streaming and
-service decomposition as proposed evolution rather than current deployment.
+The paper also distinguishes a separately maintained ERC-721 marketplace from
+an author-reported SIWE and cosmetic-skin bridge whose application source was
+unavailable for independent verification. It labels distributed event streaming
+and service decomposition as proposed evolution rather than current deployment.
 
 \section{Related Work}\label{sec:related}
 
@@ -209,18 +214,21 @@ prediction model because gradient-boosted trees handle heterogeneous tabular
 features and nonlinear interactions efficiently \cite{chen}.
 
 \subsection{Tokenized Ownership}
-ERC-721 defines a common interface for non-fungible token identity, ownership,
-and transfer \cite{erc721}. Token standards can make ownership independently
-queryable, but the standard alone does not prove deployment, decentralization,
-security, cost, or availability for a particular application. FitQuest treats
-ERC-721 ownership as an external optional subsystem. The mobile game and server
-territory state remain usable when that subsystem is absent.
+ERC-721 defines a common interface for non-fungible token (NFT) identity,
+ownership, and transfer \cite{erc721}. Sign-In with Ethereum (SIWE) standardizes
+a signed message for authenticating control of an address \cite{siwe}, while the
+InterPlanetary File System (IPFS) uses content identifiers for addressable
+metadata and artwork \cite{ipfs}. None of these standards alone proves
+application integration, deployment, security, cost, or availability. FitQuest
+therefore treats token ownership and cosmetic presentation as optional: the
+mobile game and server territory state remain usable without a wallet or NFT.
 
 \section{System Design and Methodology}\label{sec:design}
 
 \subsection{Architecture and Evidence Boundaries}
-Fig.~\ref{fig:architecture} separates the implemented core from the offline
-experiment, the external ownership boundary, and proposed scale-out. The mobile
+Fig.~\ref{fig:architecture} separates the verified core from the offline
+experiment, the supplemental ownership/cosmetic boundary, and proposed
+scale-out. The mobile
 client records activity and converts positions to H3 indexes. Authenticated REST
 requests synchronize completed runs and retrieve map/account state; a WebSocket
 channel can deliver coaching messages. A single modular FastAPI application
@@ -231,9 +239,8 @@ PostgreSQL, while pgvector supports retrieval.
 \begin{figure}[t]
 \centering
 \archdiagram
-\caption{FitQuest architecture and evidence boundaries. Solid boxes form the
-implemented core; the lower regions are explicitly experimental, external, or
-proposed.}
+\caption{FitQuest architecture and evidence boundaries. The lower regions are
+explicitly experimental, supplemental/external, or proposed.}
 \label{fig:architecture}
 \end{figure}
 
@@ -247,16 +254,16 @@ measurement of a system that has not been deployed.
 A completed run carries a map from H3 cell identifier to the number of steps
 recorded in that cell. The server evaluates each entry against the current
 owner and integer defence score. Table~\ref{tab:territory} lists the complete
-implemented transition set. An unowned cell is claimed by the first submitted
-activity. Revisiting one's own cell adds the new steps to its defence. A rival
-acquires the cell only when the submitted steps strictly exceed the existing
-defence; equality therefore leaves ownership unchanged. On transfer, the old
-defence is replaced by the challenger's submitted steps. The corresponding XP
-awards are 50, 10, 100, and 0.
+transition set for the run-synchronization path. An unowned cell is claimed by
+the first submitted activity. Revisiting one's own cell adds the new steps to
+its defence. A rival acquires the cell only when the submitted steps strictly
+exceed the existing defence; equality therefore leaves ownership unchanged. On
+transfer, the old defence is replaced by the challenger's submitted steps. The
+corresponding XP awards are 50, 10, 100, and 0.
 
 \begin{table}[t]
 \centering
-\caption{Implemented Territory Transitions}
+\caption{Implemented Run-Synchronization Territory Transitions}
 \label{tab:territory}
 \tabfont
 \begin{tabular}{|p{2.00cm}|p{3.65cm}|p{0.72cm}|}
@@ -269,12 +276,15 @@ Rival; steps $\leq$ defence & Preserve owner and defence & 0\\ \hline
 \end{tabular}
 \end{table}
 
-This mechanism uses only state already available during run synchronization and
-is deterministic under the database transaction. Dwell thresholds, attack
-damage, territory health, and time-based decay are not deployed and are not
-used in the analysis. They remain possible design variants, but adding them
-would alter both incentives and the server state machine and therefore requires
-separate evaluation.
+This mechanism uses only state available during run synchronization and is
+deterministic under the database transaction. The current API also contains
+administrative-style create/update territory routes that can bypass this game
+path; they are an implementation limitation and are not treated as gameplay
+evidence. The run-sync schema likewise does not yet enforce non-negative
+per-cell step values at the model boundary. Dwell thresholds, attack damage,
+territory health, and time-based decay are not deployed or used in the
+analysis. Adding them would alter both incentives and the server state machine
+and therefore requires separate evaluation.
 
 \subsection{H3 Boundary and Residual Risk}\label{sec:privacy}
 The Android capture path requests high-accuracy location updates at
@@ -319,17 +329,21 @@ careful treatment of exported cell histories.
 
 \subsection{Runtime Coaching Pipeline}\label{sec:coach}
 Runtime coaching begins with authenticated account context: lifetime activity,
-recent runs, and territory state. Deterministic rules classify that context into
-a coaching situation; XGBoost is not used in this live trigger path. The context
-is embedded with \texttt{gemini-embedding-001} at 1,536 dimensions. PostgreSQL
-pgvector searches an HNSW cosine index over six curated WHO/CDC-derived
-public-health documents. Up to four chunks above a 0.50 similarity threshold are
-passed to a grounded prompt, and the language model composes a concise message
-constrained by the retrieved material and known user state.
+the latest reported daily activity, and territory/capture state. Deterministic
+rules classify that context into a coaching situation; XGBoost is not used in
+this live trigger path. The context is embedded with the Gemini embedding model at 1,536 dimensions.
+PostgreSQL pgvector searches
+an HNSW cosine index seeded with six WHO/CDC-derived public-health documents.
+Up to four chunks above the configured 0.50 similarity threshold are passed to
+a grounded prompt, and the language model composes a concise message constrained
+by retrieved material and known user state.
 
-The API validates the generated output and returns whether retrieval supplied
-grounding. A context fingerprint provides an in-process response cache; failed
-provider responses are not cached. The corpus is intentionally small, and no
+The API trims the generated output and rejects empty or overlength messages; it
+does not independently verify factual entailment against retrieved chunks. The
+reported grounded flag means that at least one chunk cleared retrieval,
+not that a human faithfulness assessment passed. A context fingerprint provides
+an in-process response cache; failed provider responses are not cached. The
+seed corpus is intentionally small and can be extended administratively, and no
 formal human evaluation, hallucination rate, or clinical efficacy measurement
 is claimed. The architecture supports replacing providers without changing the
 stored 1,536-dimensional schema only when the replacement obeys that contract.
@@ -343,14 +357,24 @@ client-supplied user identifier. Shared map and leaderboard responses can expose
 state according to endpoint semantics, so account scoping should not be
 misstated as making every territory record private.
 
-The ownership interface is optional and deliberately narrow: mint or register a
-territory token, query ownership, and request a transfer. An independently
-maintained design uses ERC-721 semantics, but the audited core repository does
-not contain verifiable Solidity sources, deployment addresses, receipts, gas
-measurements, or end-to-end capture-to-mint evidence. Accordingly, this paper
-makes no contract-coverage, chain-latency, transaction-cost, or deployment
-claim. The boundary is a decoupling decision, not evidence that integration has
-already been completed.
+The separately maintained marketplace source describes a Base-Sepolia-oriented
+system whose ERC-721 contract records token ownership and an IPFS content
+identifier, and whose API exposes an owner query backed by The Graph plus direct
+token-data reads. The author reports a supplemental application bridge: SIWE
+verifies the
+linked wallet; PostgreSQL stores linked-wallet and applied-skin state; and owned
+NFT artwork is applied only as a cosmetic on captured H3 cells, with default
+rendering when absent. Blockchain ownership and application presentation state
+are therefore distinct, and no token is claimed to be contractually bound to a
+geographic cell.
+
+The verified Android/FastAPI source set does not include the corresponding SIWE
+route, wallet/skin migration, NFT client, IPFS artwork loader, skin-bearing
+viewport payload, or MapLibre artwork layer. No Android screenshot or witnessed
+end-to-end run was available. These bridge details are consequently classified
+as author-reported supplemental implementation rather than independently
+verified core behavior. This paper makes no contract-coverage, chain-latency,
+transaction-cost, live-deployment, or completed-transaction claim.
 
 \section{Implementation}\label{sec:implementation}
 
@@ -389,18 +413,22 @@ model and operational claims.
 The experiment asks whether a tabular model can identify synthetic user-days
 followed by near-term disengagement. It does not evaluate territory capture,
 coaching effectiveness, or clinical outcomes. The generator produces 30
-simulated users over 180 days, yielding 5,400 daily records and 21 historical
-features. Features summarize prior activity and goals without using future
-observations. The binary target, \texttt{inactive\_next\_3d}, is positive when
-at least two of days $D+1$ through $D+3$ contain fewer than 1,000 steps.
+simulated users over 180 days, yielding 5,400 daily records and 21 features.
+Each feature summarizes activity and goals through the end of day $D$, without
+using $D+1$ or later. The binary target is positive when at least two of days
+$D+1$ through $D+3$ contain fewer than 1,000 steps.
 
-Records are ordered in time and divided into training, validation, and test
-periods. A three-day embargo separates adjacent partitions so a target window
-cannot cross into the next split. The decision threshold is selected on the
-validation period and then frozen at 0.27. The final test period contains 510
-records. Training is deterministic: random seed 42, one XGBoost thread, 200
-fixed boosting rounds, and no early stopping. A persistence baseline provides a
-non-learned comparison using recent inactivity state.
+Records are ordered by date and divided into training, validation, and test
+periods. A three-day embargo separates training from validation, preventing any
+training target window from entering validation. There is no second embargo
+between validation and test: the June 7--9 validation labels use outcomes from
+the first three test dates. Thus model fitting excludes validation/test rows,
+but threshold selection is not temporally isolated from the opening of the test
+period. The threshold maximizes F1 over 0.01--0.99 on validation and is frozen at
+0.27. The final test period contains 510 records. The recorded run used XGBoost
+3.4.1, random seed 42, one thread, 200 fixed boosting rounds, and no early
+stopping. The persistence baseline predicts disengagement when day $D$ itself
+has fewer than 1,000 steps.
 
 \subsection{Results}
 Table~\ref{tab:ml} reports the held-out results. The XGBoost model reaches 0.913
@@ -419,7 +447,7 @@ important cost if predictions are later used to trigger interventions.
 \hline
 \textbf{Measure} & \textbf{Value} & \textbf{Evidence boundary}\\ \hline
 Test records & 510 & Synthetic user-days\\ \hline
-Frozen threshold & 0.27 & Selected on validation only\\ \hline
+Frozen threshold & 0.27 & Validation argmax-F1; temporal overlap disclosed\\ \hline
 ROC-AUC & 0.913 & Persistence baseline: 0.795\\ \hline
 PR-AUC & 0.909 & XGBoost test split\\ \hline
 Accuracy & 0.812 & TP 222, FP 79, TN 192, FN 17\\ \hline
@@ -431,8 +459,8 @@ MCC / Brier score & 0.647 / 0.118 & Association / calibration\\ \hline
 \end{table}
 
 The validation-to-test ROC-AUC difference is 0.018. Gain importance is
-concentrated in \texttt{goal\_steps} (0.382) and
-\texttt{steps\_7d\_avg} (0.325), together about 71\% of total gain. Individual
+concentrated in the configured step goal (0.382) and seven-day average steps
+(0.325), together about 71\% of total gain. Individual
 territorial features contribute little in this synthetic dataset. That negative
 result limits the claim: the experiment supports the feasibility of a general
 activity-history predictor, but it does not show that territory mechanics add
@@ -441,14 +469,18 @@ transportability to real users, whose missingness, seasonality, device habits,
 and responses to coaching can differ substantially from the generator.
 
 \subsection{Reproducibility and Scope}
-The pipeline fixes data generation, split rules, threshold selection, training
-seed, thread count, and boosting rounds. Reporting the confusion matrix allows
-the threshold-dependent measures to be recomputed. The experiment is therefore
-reproducible as a software feasibility check. It is not a prospective study,
-and no participants, consent process, retention outcome, or between-group
-effect is reported. A valid next evaluation requires a preregistered target,
-ethics review where applicable, participant-level separation, and comparison
-against both non-personalized coaching and a no-message condition.
+The pipeline fixes data generation, split rules, threshold search, seed, thread
+count, model parameters, and boosting rounds; the environment records XGBoost
+3.4.1, although the dependency file should be pinned before cross-install
+replication is claimed. Reporting the confusion matrix allows the
+threshold-dependent measures to be recomputed. This is a reproducible software
+feasibility check under the recorded environment, not a strictly untouched
+temporal test because validation labels overlap the first three test dates. It
+is not a prospective study, and no participants, consent process, retention
+outcome, or between-group effect is reported. A valid next evaluation requires
+a second horizon-length embargo, a preregistered target, ethics review where
+applicable, participant-level separation, and comparison against both
+non-personalized coaching and a no-message condition.
 
 \section{Discussion and Limitations}\label{sec:discussion}
 
@@ -465,9 +497,10 @@ activity, health benefit, or superiority over another application.
 The separation between runtime rules and offline prediction reduces a common
 source of overclaiming. Rules determine live coaching context today. XGBoost is
 a candidate future timing signal that must first be retrained and validated on
-appropriately governed real-world data. Likewise, the ERC-721-oriented boundary
-describes how optional ownership can be decoupled from core territory state; it
-does not demonstrate a deployed or audited contract system.
+appropriately governed real-world data. Likewise, the separately maintained
+marketplace and author-reported bridge describe how optional ownership can be
+decoupled from core territory state; they do not demonstrate a live, audited,
+or independently witnessed end-to-end system.
 
 \subsection{Privacy and Security Limits}
 Cell quantization reduces stored spatial precision but does not hide which cell
@@ -492,35 +525,42 @@ expert and user evaluation.
 Synthetic users are generated from assumptions chosen by the developers, so
 model performance can reflect those assumptions. Feature importance is not a
 causal explanation, and the dominant goal and recent-step variables may be
-artifacts of the simulator. The 510-record test split is sufficient to reproduce
-the reported calculations but not to characterize demographic or device-level
-variation. No real-user engagement study was available for this paper.
+artifacts of the simulator. The 510-record test split is sufficient to
+reproduce the reported calculations but not to characterize demographic or
+device-level variation. Validation-label
+overlap with the opening test dates further limits claims of untouched temporal
+generalization. No real-user engagement study was available for this paper.
 
 The backend currently runs as a single modular process with in-process events
 and caching. Its production load characteristics are not characterized.
 Distributed streaming and independent services should be introduced only after
-measurements identify contention or reliability needs. Finally, external
-blockchain artifacts were outside the audited core; end-to-end mint, query, and
-transfer behaviour remains future integration work.
+measurements identify contention or reliability needs. Finally, marketplace
+sources and documented configuration do not establish current chain/subgraph
+health, completed transactions, or the supplemental mobile bridge; those require
+separate runtime evidence.
 
 \section{Conclusion and Future Work}\label{sec:conclusion}
 
-FitQuest combines an implemented step-denominated territory loop, on-device H3
-quantization for persistent run records, authenticated FastAPI/PostgreSQL
-services, and retrieval-grounded coaching. A separate synthetic study reaches
-0.913 test ROC-AUC for the defined next-three-day disengagement target against a
-0.795 persistence baseline, while also showing that territorial features add little
-individually under the simulator. The evidence supports a functional system and
-a reproducible experimental pipeline, not real-user effectiveness.
+FitQuest combines an implemented step-denominated run-sync territory loop,
+on-device H3 quantization for persistent run records, authenticated
+FastAPI/PostgreSQL services, and retrieval-grounded coaching. A separate
+synthetic study reaches 0.913 test ROC-AUC for the defined next-three-day
+disengagement target against a 0.795 persistence baseline, while also showing
+that territorial features add little individually under the simulator. The
+evidence supports an implemented verified core, a separately maintained
+marketplace source, an author-reported optional cosmetic bridge, and a
+reproducible recorded ML pipeline—not real-user effectiveness or independent
+bridge verification.
 
-Future work will conduct an ethics-appropriate longitudinal study, evaluate
-retrieval coverage and coaching faithfulness with human review, measure privacy
-and assignment stability on repeated routes, and test the optional ownership
-interface using independently verifiable contract and transaction artifacts.
+Future work will close the territory bypass routes and payload validation gap,
+conduct an ethics-appropriate longitudinal study, evaluate retrieval coverage
+and coaching faithfulness with human review, measure privacy and assignment
+stability on repeated routes, and verify the optional SIWE/skin bridge with
+inspectable source, screenshots, contract receipts, and cross-client rendering.
 Load testing should precede any move to Kafka or independently deployed
-services. Model development should use participant-separated real data and
-assess calibration, subgroup performance, intervention burden, and sustained
-outcomes.
+services. Model development should add a second temporal embargo, pin its
+software environment, use participant-separated real data, and assess
+calibration, subgroup performance, intervention burden, and sustained outcomes.
 
 \section*{Acknowledgment}
 The authors thank the Department of Computer Science and Engineering
@@ -586,9 +626,18 @@ system,'' in \emph{Proc. 22nd ACM SIGKDD Int. Conf. Knowl. Discov. Data Min.},
 non-fungible token standard,'' Ethereum Improvement Proposals, EIP-721, 2018.
 [Online]. Available: \url{https://eips.ethereum.org/EIPS/eip-721}.
 
-\bibitem{owasp} OWASP Foundation, ``OWASP API Security Top 10---2023,'' 2023.
-[Online]. Available: \url{https://owasp.org/API-Security/}. Accessed: Nov. 5,
-2026.
+\bibitem{siwe} W. Chang, G. Rocco, B. Millegan, N. Johnson, and O. Terbu,
+``ERC-4361: Sign-In with Ethereum,'' Ethereum Improvement Proposals, EIP-4361,
+2021. [Online]. Available: \url{https://eips.ethereum.org/EIPS/eip-4361}.
+
+\bibitem{ipfs} Protocol Labs, ``How IPFS works,'' IPFS Documentation. [Online].
+Available: \url{https://docs.ipfs.tech/concepts/how-ipfs-works/}. Accessed: Nov.
+22, 2026.
+
+\bibitem{owasp} OWASP Foundation, ``OWASP Top 10 API Security Risks---2023,''
+2023. [Online]. Available:
+\url{https://api-security.owasp.org/editions/2023/en/0x11-t10}. Accessed: Nov.
+22, 2026.
 
 \end{thebibliography}
 \end{document}

@@ -79,3 +79,13 @@ commits, pushes or deploys were performed).
 - [x] Refresh Word fields, export the PDF, validate OOXML structure, render all pages and inspect the result.
 - [x] Create the revision report and update the cumulative review log.
 - [ ] Replace remaining institutional placeholders and obtain department approval before official submission.
+
+# Branch Todos: Final Camera-Ready Paper Audit (2026-11-22)
+
+- [x] Audit the current paper, official template text, latest thesis decisions, core implementation, marketplace source, and stored experiment artifacts.
+- [x] Correct the NFT/wallet evidence boundary: marketplace source verified; SIWE, PostgreSQL applied-skin state, and captured-cell rendering remain author-reported supplemental implementation.
+- [x] Correct the temporal-evaluation description by disclosing the missing validation/test embargo and overlapping target windows.
+- [x] Narrow territory and coaching claims to the implemented paths and disclose material limitations.
+- [x] Add and verify SIWE/IPFS references; confirm every bibliography entry is cited.
+- [x] Regenerate the DOCX and PDF, validate A4/template/page-limit/package integrity, and visually inspect all six PDF pages.
+- [ ] Submitting authors must confirm the venue portal requirements, author metadata, and required submission forms before upload.

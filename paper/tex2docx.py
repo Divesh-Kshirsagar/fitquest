@@ -969,8 +969,8 @@ def render_archdiagram(doc):
     set_table_width(t, [width / 2.0, width / 2.0])
     add_arch_text(t.cell(0, 0), 'Offline experiment',
                   'Synthetic XGBoost study')
-    add_arch_text(t.cell(0, 1), 'External boundary',
-                  'ERC-721 ownership interface')
+    add_arch_text(t.cell(0, 1), 'Supplemental boundary',
+                  'Marketplace ownership; author-reported SIWE/skin bridge')
     merged = t.cell(1, 0).merge(t.cell(1, 1))
     set_cell_margins(merged, top=40, left=55, bottom=40, right=55)
     cp = merged.paragraphs[0]
