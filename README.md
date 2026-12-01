@@ -1,6 +1,31 @@
-# FitQuest
+# FitQuest Blueprint
 
 A gamified fitness app where you capture hexagonal territories by walking through them.
+
+## System Overview
+FitQuest is a two-tier geospatial fitness system ("King of the Hill" over Uber H3 hexagons):
+- **Android Client (`apps/app`)**: Jetpack Compose + Voyager + Orbit MVI client with hardware step/GPS sensors, local-first Room persistence (`fitquest.db`), MapLibre vector rendering, Supabase Auth (ES256 JWTs), REST sync/coach/leaderboard/map fetchers, WebSocket live coaching, and native Android TTS.
+- **FastAPI Backend (`apps/api`)**: Python + FastAPI + SQLModel + Supabase PostgreSQL backend with Alembic migrations (`0001`–`0005`), ES256 JWKS JWT verification, server-authoritative run-sync/turf-war XP engine, pgvector RAG + Gemini/AgentRouter grounded AI coach, and in-process trigger/WebSocket push.
+- **Paper Toolchain (`paper`)**: LaTeX-to-DOCX/PDF conversion, equation measurement, and citation-auditing scripts for the FitQuest camera-ready paper.
+
+## Subdirectories & System Boundaries
+- [apps](./apps/README.md) - Application workspaces (`apps/api` FastAPI backend and `apps/app` Android client).
+- [paper](./paper/README.md) - LaTeX-to-DOCX conversion, formatting, equation measurement, and citation-auditing toolchain for the camera-ready paper.
+
+## Global Invariants
+- **Server Authority & Replay Idempotency**: `POST /api/v1/runs/sync` is the single authority for XP (+50 new, +10 reinforce, +100 steal when `steps_walked > defense_score_steps`) and deduplicates replays by `RunSession.id` (`already_processed=True` returns zero credit and emits no triggers).
+- **Default-Deny Auth & Account Isolation**: All `/api/v1/*` routes and `/api/v1/ws/coaching` require verified Supabase ES256 JWTs (`GET /health` is the only unauthenticated API route); Android Room tables (`fitquest.db` v6) are account-scoped by `ownerSubject`, and `AccountScopeGuard` fails closed on sign-out/account switch.
+- **Runtime Backend URL Validation**: `railway` Android builds resolve `BackendEndpoint` from Supabase `app_config` using only the publishable anon key, enforcing `https://`, no credentials/query/fragment/non-default port, and the APK-compiled `ALLOWED_BACKEND_HOSTS` allowlist.
+- **Frozen RAG Embedding Width**: `EMBEDDING_DIMENSION` is frozen at `1536` across Alembic migration `0003`, `rag/constants.py`, and Gemini `outputDimensionality=1536`.
+
+## Global Side Effects
+- **PostgreSQL (Supabase)**: Backend services and Alembic migrations read/write `user`, `friendship`, `hexownership`, `runsession`, `capturedhex`, `quest`, `userquest`, `userdailyactivity`, `ragdocument`, `ragchunk`, and `app_config`.
+- **Android Local Storage & Hardware**: `fitquest.db` (Room), `fitquest_auth` (AES-256-GCM EncryptedTokenStore), `fitquest_backend_config` (SharedPreferences), GPS/step sensors, foreground `RunTrackingService` notification, and native `TextToSpeech` audio.
+- **External Network Integrations**: Supabase Auth/JWKS/PostgREST, MapTiler/OpenFreeMap vector tiles, and Gemini / AgentRouter LLM & embedding APIs.
+
+## System Verification
+- Backend: `cd apps/api && pytest`
+- Android: `cd apps/app && ./gradlew :app:testLocalDebugUnitTest && ./gradlew :app:testRailwayDebugUnitTest`
 
 ## How It Works
 

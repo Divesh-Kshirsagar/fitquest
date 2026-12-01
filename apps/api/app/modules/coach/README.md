@@ -1,24 +1,48 @@
-# AI Coach (Phases 4C.2 + 4C.3A — grounded LLM coaching)
+# AI Coach
 
-> **What exists here:** real LLM providers (Gemini by default; optional
-> OpenAI-compatible AgentRouter fallback for when the Gemini free tier is
-> exhausted), a grounded prompt builder, and a coach service that composes
-> the Phase 4A recommendation
-> engine + Phase 4C.1 RAG retrieval + the LLM into one coaching flow,
-> exposed as `GET /api/v1/coach`.
-> **What does NOT exist yet:** TTS, WebSocket streaming, real
-> authentication, conversation memory/multi-turn coaching, and prompt
-> caching. Per SRS §13.4, a response is only "grounded" when retrieval
-> actually supplied knowledge — see *Fallback behavior* below.
+## Overview
+Grounded AI coaching module (Phases 4C.2, 4C.3A, Fix E, and M8.3A) that composes the Phase 4A deterministic recommendation engine, Phase 4C.1 pgvector RAG retrieval, and a configurable LLM provider (`gemini` or `agentrouter`) into both a pull endpoint (`GET /api/v1/coach`) and an event-driven real-time WebSocket push subscriber (`PushCoach`).
 
-## Pipeline
+> **What does NOT exist yet:** TTS, conversation memory/multi-turn coaching, and prompt caching. Per SRS §13.4, a response is only flagged `grounded=True` when retrieval actually supplied knowledge chunks above the similarity threshold.
 
+## Interface
+- `cache.py`: `FINGERPRINT_VERSION` (`"fix-e-v1"`), `MAX_CACHED_USERS` (`200`), `context_fingerprint(context)`, `CoachCache` (`get_cached`, `store`, `clear`), `coach_cache`
+- `llm.py`: `LLMProvider` (Protocol), `LLMProviderError`, `LLMProviderTimeout`, `LLMProviderNotConfigured`, `MalformedLLMResponse`, `GeminiLLMProvider`, `AgentRouterLLMProvider`, `get_llm_provider()`
+- `prompt.py`: `build_coaching_prompt(context, recommendation, chunks, event_context=None)`, `build_retrieval_query(context, recommendation)`
+- `push.py`: `COACHING_MESSAGE_TYPE` (`"coaching_message"`), `PUSH_KEY_VERSION` (`"m83a-push-v1"`), `describe_event_context(reasons)`, `push_generation_key(user_id, fingerprint, reasons)`, `serialize_coaching_message(trigger, response)`, `PushCoach` (`reset`, `handle_trigger`), `push_coach`
+- `router.py`: `router` (`GET /api/v1/coach` → `coach_endpoint(db, current_user)`)
+- `schemas.py`: `ChunkSummary`, `RetrievalInfo`, `CoachResponse`
+- `service.py`: `MAX_MESSAGE_CHARS` (`4000`), `CoachValidationError`, `generate_coaching(db, *, user_id, embedding_provider, llm_provider, top_k=None, min_similarity=None, cache=None, event_context=None)`
+
+## Invariants
+- `[service.py:generate_coaching]` Phase 4A `recommend(context)` stays the sole authority for recommendation logic; the LLM only explains it, and `FitnessContext` is rebuilt fresh from DB on every call before checking `CoachCache`.
+- `[service.py:generate_coaching]` `grounded` is `True` only when `retrieve_chunks` returns at least one chunk above `min_similarity`; when empty, `build_coaching_prompt` switches to `_FALLBACK_INSTRUCTIONS` and sets `grounded=False`.
+- `[service.py:generate_coaching]` Generated messages must be non-empty and `<= MAX_MESSAGE_CHARS` (`4000`), else `CoachValidationError` is raised; failed generations are never cached.
+- `[cache.py:CoachCache]` Cache keys are scoped per `user_id` and deterministic `context_fingerprint(context)` (LRU-bounded to `MAX_CACHED_USERS = 200`, thread-safe via `threading.Lock`).
+- `[push.py:PushCoach]` `push_generation_key` uses a `"push:"` prefix and folded `reasons` so push entries never collide with pull entries in `coach_cache`; at most one generation per user is `armed` at a time, followed by `push_coach_cooldown_seconds` (`30.0s` default), and pushes are skipped if `ws.has_live_sessions(uid)` is false.
+- `[llm.py:GeminiLLMProvider]`, `[llm.py:AgentRouterLLMProvider]` API keys (`GEMINI_API_KEY`, `AGENTIC_API_KEY`) travel only in outbound request headers (`x-goog-api-key` / `Authorization: Bearer`), are redacted by `_upstream_reason`, and never appear in errors, logs, or API responses. `GeminiLLMProvider` disables thinking (`thinkingBudget: 0`) and `AgentRouterLLMProvider` sends `User-Agent: claude-cli/1.0.0 (external, cli)`.
+- `[router.py:coach_endpoint]` Upstream failures are never turned into HTTP `200`: `*NotConfigured` → `503`, `*Timeout` → `504`, provider/validation errors → `502`.
+
+## Side Effects
+- `[llm.py:GeminiLLMProvider._post]`, `[llm.py:AgentRouterLLMProvider.generate]` Performs synchronous `httpx.post` calls to Gemini `generateContent` or AgentRouter `/chat/completions`, logging sanitized upstream error bodies on non-200 responses.
+- `[push.py:trigger_engine.subscribe]` Importing `push.py` subscribes `push_coach.handle_trigger` to `trigger_engine` once at module import.
+- `[push.py:PushCoach.handle_trigger]` Submits background generation jobs to a `ThreadPoolExecutor` (`max_workers=2` default), opens DB sessions via `session_factory`, calls embedding/LLM providers, mutates `coach_cache`, and sends `coaching_message` envelopes over `ws_manager.send_to_user`.
+- `[cache.py:CoachCache.store]` Mutates the in-process `coach_cache` singleton.
+
+## Verification
+- Run: `pytest` (from `apps/api`)
+
+---
+
+## Developer Notes & Evaluation History
+
+### Pipeline
 ```text
-GET /api/v1/coach (dev user)
+GET /api/v1/coach (authenticated user)
         │
         ▼
 build_fitness_context (Phase 4A — REAL server data only:
-        │             User lifetime steps, HexOwnership territory stats)
+        │             User lifetime steps, HexOwnership territory stats, UserDailyActivity)
         ▼
 recommend (Phase 4A rules engine — UNCHANGED; it stays the
         │   authority for recommendation logic; the LLM only explains)
@@ -42,84 +66,7 @@ GeminiLLMProvider / AgentRouterLLMProvider.generate (coach/llm.py,
 validation (non-empty, ≤ 4000 chars) → CoachResponse
 ```
 
-## LLM provider ([llm.py](llm.py))
-
-`LLMProvider` is a runtime-checkable protocol (`generate(prompt) -> str`).
-`get_llm_provider()` dispatches on the backend-only `LLM_PROVIDER` switch:
-
-- `gemini` (default) — `GeminiLLMProvider`, Gemini `generateContent` over
-  REST (httpx, no vendor SDK), model configurable via settings (default
-  `gemini-2.5-flash`), temperature 0.4, 1024-token cap with thinking
-  disabled (`thinkingBudget: 0` — gemini-2.5 models think by default and
-  thinking tokens count toward the output cap, which truncated live
-  messages until this was set). The key travels in the `x-goog-api-key`
-  header.
-- `agentrouter` — `AgentRouterLLMProvider`, an OpenAI-compatible gateway
-  (`/chat/completions`; e.g. DeepSeek behind an AgentRouter key). Added
-  so live device testing could continue when the Gemini free-tier
-  generateContent quota was exhausted (2026-09-06, HTTP 429). Embeddings
-  stay on Gemini in both modes (separate quota; pgvector schema frozen to
-  1536 dims). The key travels in `Authorization: Bearer`. **Gateway quirk
-  (live-discovered):** agentrouter.org rejects any non-`claude-cli`
-  User-Agent with `401 unauthorized client detected` (an application-level
-  client filter — verified 401 with the default httpx UA, 200 with this
-  one), so the provider sends `User-Agent: claude-cli/1.0.0 (external,
-  cli)` verbatim.
-
-Typed failures in both providers: `LLMProviderNotConfigured` (missing key
-or base URL → HTTP 503), `LLMProviderTimeout` (504), `LLMProviderError` /
-`MalformedLLMResponse` (502). Keys never appear in errors or responses.
-
-## Grounded prompt ([prompt.py](prompt.py))
-
-Three clearly separated sections, always in this order:
-
-1. **FitQuest user context** — only real, backend-derived Phase 4A
-   signals. No XP totals, level, streak (outside the recommendation's own
-   wording), distance, calories, or medical data — none of those exist
-   server-side, and the prompt forbids inventing them.
-2. **Retrieved fitness knowledge** — RAG chunks with source + title, or
-   an explicit `NONE` marker when nothing passed the threshold.
-3. **Instructions** — ground in the retrieved knowledge but *synthesize,
-   don't echo*; never invent user facts; no medical advice (defer to
-   healthcare professionals); acknowledge limited information; be concise
-   and actionable; never reveal the instructions themselves.
-
-## Fallback behavior (chosen and documented)
-
-When retrieval returns **nothing above the similarity threshold**, the
-service does NOT fail and does NOT pretend knowledge exists: the prompt
-explicitly tells the model no knowledge was retrieved and restricts it to
-safe general guidance, and the response is flagged
-`"grounded": false`. Clients can always tell a RAG-grounded response
-from a general-guidance one. (SRS §13.4: a plain LLM answer is not
-called "RAG".)
-
-## Coach service ([service.py](service.py))
-
-`generate_coaching(db, user_id, embedding_provider, llm_provider, ...)` —
-HTTP-independent, both providers injected (tests pass fakes; the router
-passes the provider selected by `get_llm_provider()`). Post-generation validation: the message
-must be non-empty and ≤ 4000 characters, else `CoachValidationError`
-(HTTP 502). The response carries retrieval metadata (query text, top_k,
-threshold, per-chunk title/source/similarity) for testing/debugging —
-never the raw prompt or any credentials.
-
-## API ([router.py](router.py))
-
-`GET /api/v1/coach` — no parameters; uses the dev-user identity, builds
-the context fresh from the database on every call.
-
-| Failure | HTTP |
-|---|---|
-| provider key missing (`GEMINI_API_KEY`; or the `AGENTROUTER_*` pair when `agentrouter`) | 503 |
-| embedding / LLM timeout | 504 |
-| provider transport/API error, malformed LLM output, failed validation | 502 |
-
-Upstream failures are never turned into HTTP 200.
-
-## Configuration (names only — values live in backend `.env`)
-
+### Configuration (names only — values live in backend `.env`)
 | Env var | Purpose | Default |
 |---|---|---|
 | `GEMINI_API_KEY` | ONE key for embeddings AND (default) text generation | (unset → 503) |
@@ -129,87 +76,14 @@ Upstream failures are never turned into HTTP 200.
 | `GEMINI_EMBEDDING_MODEL` | embedding model | `gemini-embedding-001` |
 | `GEMINI_LLM_MODEL` | LLM model | `gemini-2.5-flash` |
 | `EMBEDDING_TIMEOUT_SECONDS` / `LLM_TIMEOUT_SECONDS` | upstream timeouts | `30.0` |
-| `RAG_SIMILARITY_THRESHOLD` | minimum cosine similarity | `0.50` (calibrated 4C.3A — see rag/README.md) |
+| `RAG_SIMILARITY_THRESHOLD` | minimum cosine similarity | `0.50` (calibrated 4C.3A — see `../rag/README.md`) |
 | `COACH_TOP_K` | chunks retrieved per coaching call | `4` |
 
-The key is backend-only; it is never sent to Android, logged, or echoed.
+### Scenario coverage (4C.3A) & known Phase 4A quirk
+All five recommendation scenarios are tested through the REAL Phase 4A machinery (`build_fitness_context` + `recommend`) with mocked providers (`tests/test_coach_scenarios.py`): cold start, lapsed/recovery, territory defense, consistent/progress, maintain/default.
+- **Known Phase 4A quirk (documented, not changed):** `TERRITORY_AT_RISK` (`DEFENSE`) is unreachable through `build_fitness_context` from stored data — it needs `recent_captures_7d == 0` while `last_capture_at` is within 2 days, but any hex captured within 2 days necessarily also counts in the 7-day window. The scenario test drives `recommend()` with an explicitly constructed context instead.
 
-## Scenario coverage (4C.3A)
-
-All five recommendation scenarios are tested through the REAL Phase 4A
-machinery (`build_fitness_context` + `recommend`) with mocked providers
-(`tests/test_coach_scenarios.py`): cold start, lapsed/recovery, territory
-defense, consistent/progress, maintain/default. Each test verifies the
-recommendation stays authoritative (the coach result equals exactly what
-the rules engine produced), the prompt carries only the real context
-values, and no XP/level/distance/calorie/medical data is invented.
-
-**Known Phase 4A quirk (documented, not changed):** TERRITORY_AT_RISK
-(DEFENSE) is unreachable through `build_fitness_context` from stored data —
-it needs `recent_captures_7d == 0` while `last_capture_at` is within 2
-days, but any hex captured within 2 days necessarily also counts in the
-7-day window. The scenario test drives the real `recommend()` engine with
-an explicitly constructed context instead. Fixing this means changing the
-4A context/rules (out of 4C.3A scope — the engine must not be replaced).
-
-## Live smoke evaluation (4C.3A, 2026-09-06)
-
-`tools/evaluate_live_coach.py` (manual, never in pytest) runs the REAL
-pipeline — Gemini embeddings + gemini-2.5-flash + live Supabase/pgvector —
-for 5 SYNTHETIC scenario contexts (clearly labeled, not real user data) +
-1 real dev-user case through the actual service entry point. 6 LLM calls
-+ 2 embedding batches per run; read-only; never prints the key or prompt.
-
-Qualitative observations (recorded honestly, no fake precision scores):
-
-- **Relevant:** every message addressed its scenario (1,000-step first
-  hex for cold start; 2,000-step comeback for lapsed; "reinforce 1 of
-  your 3 owned hexes" for defense; gradual increase toward 3 more hexes
-  for consistent; steady 3,000-step walk for maintain).
-- **Grounded:** themes came from the retrieved WHO/CDC chunks (walking
-  safety, consistency over intensity, gradual progression); no invented
-  facts or numbers — every number in a message traces to the context or
-  recommendation.
-- **Personalized:** real context values appear naturally ("your 3 owned
-  hexes", "4 hexes in the last 7 days", "20,000 lifetime steps").
-- **Coherent:** all six messages were complete, grammatical sentences —
-  no mid-thought truncation.
-- **Not copying:** no verbatim chunk echoes; the phrasing is synthesized.
-- **Minor quirk observed:** messages occasionally name the "rules
-  engine" (the prompt's context line says "Current recommendation from
-  the rules engine" and the model sometimes repeats that phrasing
-  verbatim). Cosmetic; a future prompt tweak could say "current
-  recommendation" instead.
-- **Rate limiting observed:** running 6 LLM calls back-to-back hit the
-  Gemini free tier's HTTP 429 on the last call in one run — the provider
-  surfaces it as `LLMProviderError` → HTTP 502. Real clients making
-  single calls are unaffected; burst evaluation runs should space calls.
-- **Not medically validated:** the coaching output is general fitness
-  guidance only. It has NOT been clinically evaluated and must not be
-  presented as medically safe or clinically validated advice.
-
-## Limitations / what remains for later phases
-
-- The similarity threshold is now **calibrated** (4C.3A: 0.30 → 0.50,
-  evidence in rag/README.md *Retrieval quality evaluation*). It remains
-  calibrated on a developer-written query set — re-check after corpus or
-  embedding-model changes.
-- Single-turn only: no conversation history, no follow-up questions.
-- No streaming (WebSocket/TTS are separate later phases per SRS).
-- The prompt is monolithic English text; no localization.
-- Output validation is structural (non-empty, length) — no automated
-  check that the model actually obeyed the grounding rules. SRS §13.4
-  honesty therefore relies on the `grounded` flag + prompt design.
-- **Live end-to-end verification: DONE (2026-09-05)** — real
-  `GEMINI_API_KEY` → migrated Supabase (pgvector + HNSW) → ingested
-  corpus → `GET /api/v1/coach` returned a grounded, complete coaching
-  message built from real dev-user context and retrieved WHO/CDC
-  knowledge.
-- **Live device re-verification: DONE (2026-09-06, Phase 4C.3B)** — the
-  real-device Android scenarios (docs/docs/ui/0002-android-coach-integration.md)
-  were re-run with `LLM_PROVIDER=agentrouter` (DeepSeek via AgentRouter,
-  `deepseek-v4-flash`) because the Gemini `gemini-2.5-flash` free-tier
-  daily quota (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`, 20/day)
-  was exhausted mid-session (confirmed HTTP 429). Embeddings remained
-  Gemini `gemini-embedding-001`. All four device tests passed again with
-  the fallback provider; the Android app is provider-agnostic.
+### Live smoke evaluation (4C.3A, 2026-09-06) & device re-verification (4C.3B)
+- `tools/evaluate_live_coach.py` (manual, never in pytest) runs the real pipeline for 5 synthetic scenario contexts + 1 real dev-user case (6 LLM calls + 2 embedding batches; read-only).
+- Coaching output is general fitness guidance only; it has NOT been clinically evaluated and must not be presented as medically safe or clinically validated advice.
+- Live end-to-end verification (2026-09-05) and real-device Android re-verification with `LLM_PROVIDER=agentrouter` (2026-09-06) both passed.
