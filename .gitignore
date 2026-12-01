@@ -31,4 +31,5 @@ __pycache__/
 .idea/
 **/.idea/
 .vscode/
-graphify-out/cache/
+graphify-out/
+
