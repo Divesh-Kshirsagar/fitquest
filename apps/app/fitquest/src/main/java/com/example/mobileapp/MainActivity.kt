@@ -23,6 +23,7 @@ import cafe.adriel.voyager.transitions.SlideTransition
 import com.example.mobileapp.core.auth.AuthSession
 import com.example.mobileapp.core.auth.AuthState
 import com.example.mobileapp.core.capture.HexCaptureEngine
+import com.example.mobileapp.core.config.BackendConfigResolver
 import com.example.mobileapp.core.data.local.ActiveRunRepository
 import com.example.mobileapp.core.data.local.UserProfileRepository
 import com.example.mobileapp.core.network.CoachForegroundCoordinator
@@ -54,6 +55,11 @@ class MainActivity : ComponentActivity() {
     // user is before deciding which screen to open, and watches it so a session
     // that ends mid-use returns the user to the login screen.
     private val authSession: AuthSession by inject()
+    // Gate A: the process's backend URL. Awaited before the first route decision
+    // so nothing can send a request before the app knows which server it is
+    // talking to. FitQuestApp has already applied any cached value, so in the
+    // common case this returns without touching the network.
+    private val backendConfig: BackendConfigResolver by inject()
 
     /** Live reference to the current Voyager [Navigator], for notification-tap deep links. */
     private var navigator: Navigator? = null
@@ -165,6 +171,13 @@ class MainActivity : ComponentActivity() {
      * checkpoint is still in the database and is simply not this account's.
      */
     private suspend fun resolveStartScreen(initialAction: String?): Screen {
+        // Gate A: settle the backend URL first. Only the FIRST ever resolution
+        // waits — once a value has been cached, this returns immediately and the
+        // process's background refresh lands on its own. Nothing below can send
+        // a request to the wrong host, and nothing here can block on a network
+        // round trip to re-confirm a URL that has not changed.
+        backendConfig.awaitResolved()
+
         if (!authSession.restore()) return LoginScreen()
 
         val profile = userProfileRepository.getProfile()

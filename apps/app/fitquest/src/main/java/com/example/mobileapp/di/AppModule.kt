@@ -10,6 +10,13 @@ import com.example.mobileapp.core.auth.SupabaseAuthClient
 import com.example.mobileapp.core.auth.TokenRefreshAuthenticator
 import com.example.mobileapp.core.auth.TokenStore
 import com.example.mobileapp.core.capture.HexCaptureEngine
+import com.example.mobileapp.core.config.BackendConfigCache
+import com.example.mobileapp.core.config.BackendConfigResolver
+import com.example.mobileapp.core.config.BackendConfigSource
+import com.example.mobileapp.core.config.BackendEndpoint
+import com.example.mobileapp.core.config.BackendUrlPolicy
+import com.example.mobileapp.core.config.PrefsBackendConfigCache
+import com.example.mobileapp.core.config.SupabaseBackendConfigSource
 import com.example.mobileapp.core.data.local.FitQuestDatabase
 import com.example.mobileapp.core.data.local.HexRepository
 import com.example.mobileapp.core.data.local.RoomHexRepository
@@ -43,6 +50,35 @@ import org.koin.dsl.module
 
 /** Process-scope for long-lived background loops (the coaching WebSocket). */
 private val AppScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+/**
+ * Gate A Q3 — staged rollout of the remote backend configuration.
+ *
+ * `BuildConfig.BACKEND_REMOTE_CONFIG_ENABLED` says whether a *flavour* may
+ * honour a remote URL: true for `railway`, false for `local`. This constant
+ * says whether a *release* build may, and it is deliberately a separate switch
+ * rather than a per-build-type `buildConfigField`. AGP merges build-config
+ * fields with the product flavour winning over the build type, so a `release`
+ * field would not reliably override a flavour field — and a value whose
+ * precedence has to be remembered is a value that will eventually be read wrong.
+ *
+ * False for now: the remote path is verified on a debug device build before any
+ * release build depends on a Supabase row existing. Flipping this one line is
+ * the whole of the release rollout.
+ */
+private const val REMOTE_CONFIG_ENABLED_IN_RELEASE = false
+
+/** See [REMOTE_CONFIG_ENABLED_IN_RELEASE]. */
+private fun remoteBackendConfigEnabled(): Boolean =
+    BuildConfig.BACKEND_REMOTE_CONFIG_ENABLED &&
+        (BuildConfig.DEBUG || REMOTE_CONFIG_ENABLED_IN_RELEASE)
+
+/**
+ * `BuildConfig.ALLOWED_BACKEND_HOSTS` as a list. Empty for the `local` flavour,
+ * which means "any host" — see `BackendUrlPolicy`.
+ */
+private fun allowedBackendHosts(): List<String> =
+    BuildConfig.ALLOWED_BACKEND_HOSTS.split(',').map(String::trim).filter(String::isNotEmpty)
 
 val appModule = module {
 
@@ -112,6 +148,46 @@ val appModule = module {
     }
 
     single<HexIndexer> { UberH3HexIndexer() }
+
+    // ── Gate A: runtime-configurable backend URL ─────────────────────────────
+    // The URL the app talks to is now settable from a Supabase row, so that
+    // moving the Railway service does not require a new APK. Four pieces, each
+    // with one job:
+    //
+    //  1. the policy — which hosts a remotely-supplied URL may name. Compiled
+    //     in, never fetched: whatever this accepts will receive every request's
+    //     bearer token, so the allowlist must not be changeable through the
+    //     same channel it constrains.
+    //  2. the endpoint — the process's current URL. Read per request by the
+    //     OkHttp interceptor and per reconnect by the WebSocket, which is what
+    //     keeps the two transports in agreement.
+    //  3. the cache — the last ACCEPTED value, so an offline launch and a
+    //     Supabase outage both leave the app pointed at the right host. Not
+    //     account state, so nothing clears it on sign-out.
+    //  4. the source — the Supabase table, read with the publishable anon key
+    //     and no session, so it resolves before sign-in and cannot deadlock
+    //     against AuthSession.
+    //
+    // The resolver is the only thing that may change the URL, and it depends on
+    // nothing that depends on the URL — which is what makes this non-circular.
+    single { BackendUrlPolicy(allowedBackendHosts(), BuildConfig.BACKEND_ALLOWS_INSECURE) }
+    single { BackendEndpoint(BuildConfig.BACKEND_BASE_URL, get()) }
+    single<BackendConfigCache> { PrefsBackendConfigCache(get()) }
+    single<BackendConfigSource> {
+        SupabaseBackendConfigSource.create(
+            supabaseUrl = BuildConfig.SUPABASE_URL,
+            anonKey = BuildConfig.SUPABASE_ANON_KEY,
+        )
+    }
+    single {
+        BackendConfigResolver(
+            endpoint = get(),
+            cache = get(),
+            source = get(),
+            remoteEnabled = remoteBackendConfigEnabled(),
+            scope = AppScope,
+        )
+    }
 
     single { StepSensorManager(get()) }
     single { LocationTrackingManager(get()) }
@@ -189,13 +265,17 @@ val appModule = module {
         TokenRefreshAuthenticator(refresh = { failed -> get<AuthSession>().refreshBlocking(failed) })
     }
 
-    // Networking: Retrofit/OkHttp against the configurable backend URL.
+    // Networking: Retrofit/OkHttp against the backend URL the BackendEndpoint
+    // currently holds. `BuildConfig.BACKEND_BASE_URL` is only the fallback and
+    // the URL *shape* — the host is resolved per request by the interceptor
+    // inside FitQuestApiClient.
     // Android never holds a backend secret: the only Supabase value in the APK
     // is the publishable anon key, which identifies the project and confers no
     // authority — the user's access token is what the backend verifies.
     single<FitQuestApi> {
         FitQuestApiClient.create(
             baseUrl = BuildConfig.BACKEND_BASE_URL,
+            endpoint = get(),
             authInterceptor = get(),
             authenticator = get(),
         )
@@ -239,8 +319,13 @@ val appModule = module {
             .authenticator(get<Authenticator>())
             .build()
         val store = get<LiveCoachStore>()
+        val endpoint = get<BackendEndpoint>()
         CoachingWsClient(
-            url = coachingWsUrl(BuildConfig.BACKEND_BASE_URL),
+            // Read per connect attempt, from the SAME BackendEndpoint the REST
+            // interceptor reads, so the two transports cannot disagree about
+            // which server the app is using. A URL change is picked up on the
+            // next reconnect rather than migrating an open socket.
+            urlProvider = { coachingWsUrl(endpoint.current) },
             socketFactory = OkHttpCoachingSocketFactory(wsOkHttp),
             messageParser = CoachingWsMessageParser::parse,
             onLiveCoach = store::publish,

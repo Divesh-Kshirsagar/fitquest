@@ -59,7 +59,20 @@ import java.util.concurrent.atomic.AtomicInteger
  * wiring), so a signed-out app does not knock on an endpoint it cannot enter.
  */
 class CoachingWsClient(
-    private val url: String,
+    /**
+     * Evaluated on every connect attempt, not once at construction.
+     *
+     * The backend URL can be changed by the runtime configuration (see
+     * `core.config.BackendConfigResolver`), and a socket that has to reconnect
+     * anyway should reconnect to the server the app is actually using now. This
+     * is also what keeps the WebSocket and the REST client in agreement without
+     * a second source of truth: both read the same `BackendEndpoint`.
+     *
+     * A change is not a migration — an already-open socket is left alone and the
+     * next reconnect picks the new value up, which is the honest scope of what
+     * this does.
+     */
+    private val urlProvider: () -> String,
     private val socketFactory: CoachingSocketFactory,
     private val messageParser: (String) -> CoachingWsMessage,
     private val onLiveCoach: (CoachResponse) -> Unit,
@@ -128,7 +141,7 @@ class CoachingWsClient(
                 val terminal = CompletableDeferred<TerminalOutcome>()
                 val callbacks = connectionCallbacks(terminal)
                 socket = try {
-                    socketFactory.connect(url, callbacks)
+                    socketFactory.connect(urlProvider(), callbacks)
                 } catch (t: CancellationException) {
                     throw t
                 } catch (t: Throwable) {

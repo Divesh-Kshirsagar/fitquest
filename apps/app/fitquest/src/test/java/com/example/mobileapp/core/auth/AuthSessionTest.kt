@@ -70,11 +70,20 @@ class AuthSessionTest {
         private val onRefresh: () -> SupabaseTokenDto = {
             throw AssertionError("unexpected refresh grant")
         },
+        // Defaults to failing loudly: the session tests are about sign-in and
+        // refresh, so a signup reached from one of them is a mistake in the
+        // test rather than an outcome to model. AuthSessionSignUpTest supplies
+        // the real behaviour.
+        private val onSignUp: () -> SupabaseSignUpDto = {
+            throw AssertionError("unexpected signup")
+        },
     ) : SupabaseAuthApi {
 
         var passwordCalls = 0
             private set
         var refreshCalls = 0
+            private set
+        var signUpCalls = 0
             private set
 
         override suspend fun passwordGrant(
@@ -91,6 +100,11 @@ class AuthSessionTest {
         ): SupabaseTokenDto {
             refreshCalls++
             return onRefresh()
+        }
+
+        override suspend fun signUp(body: SignUpBody): SupabaseSignUpDto {
+            signUpCalls++
+            return onSignUp()
         }
     }
 

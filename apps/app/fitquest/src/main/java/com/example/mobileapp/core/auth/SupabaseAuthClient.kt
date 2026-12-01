@@ -4,9 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonParseException
 import com.google.gson.stream.MalformedJsonException
 import kotlinx.coroutines.CancellationException
-import okhttp3.Interceptor
 import okhttp3.OkHttpClient
-import okhttp3.Response
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -66,6 +64,70 @@ class SupabaseAuthClient internal constructor(
         object MalformedResponse : Outcome
     }
 
+    /**
+     * The result of a registration attempt.
+     *
+     * Deliberately a **separate** type from [Outcome] rather than more cases on
+     * it. Signup and sign-in share only one outcome; everything else differs,
+     * and merging them would let a caller handle "wrong password" for a call
+     * that can never produce it — while the compiler stayed quiet about the
+     * case it actually can produce. Keeping them apart means the `when` in the
+     * signup screen is exhaustive over exactly the outcomes signup has.
+     *
+     * The two success shapes are the whole of requirement 5. Supabase decides
+     * between them from the project's email-confirmation setting, and this type
+     * is where that decision becomes explicit instead of being guessed at from
+     * a half-populated session.
+     */
+    sealed interface SignUpOutcome {
+
+        /**
+         * The account was created AND a session was issued — the project has
+         * email confirmation turned off. The user is signed in and continues
+         * straight into the app through the ordinary [AuthSession] path.
+         */
+        data class SessionCreated(val tokens: AuthTokens) : SignUpOutcome
+
+        /**
+         * The account was created but cannot be used yet: Supabase sent a
+         * confirmation email and issued no session. This is a **success**, not
+         * an error — the only correct response is to tell the user to go and
+         * confirm, and route them back to sign in.
+         */
+        object ConfirmationRequired : SignUpOutcome
+
+        /**
+         * An account already exists for this email. Worth its own outcome
+         * because the fix is different from every other failure: the user
+         * should sign in (or reset the password), not retype the form.
+         */
+        object EmailAlreadyRegistered : SignUpOutcome
+
+        /** Supabase rejected the password as too weak for the project's policy. */
+        object WeakPassword : SignUpOutcome
+
+        /** Supabase rejected the address as malformed. */
+        object InvalidEmail : SignUpOutcome
+
+        /** The build is missing SUPABASE_URL / the publishable anon key. */
+        object NotConfigured : SignUpOutcome
+
+        /** Supabase answered with an error status we do not treat as a rejection. */
+        data class ServerError(val status: Int) : SignUpOutcome
+
+        /** The request never completed — no connectivity, DNS, TLS or timeout. */
+        object NetworkError : SignUpOutcome
+
+        /**
+         * A 2xx body that is neither a session nor an identifiable user, so
+         * there is no way to tell whether an account was created. Reported
+         * honestly rather than assumed to be either, because "check your email"
+         * for an account that was never made sends the user to wait for a
+         * message that will not arrive.
+         */
+        object MalformedResponse : SignUpOutcome
+    }
+
     /** Sign in with the user's own email and password (the `password` grant). */
     suspend fun signInWithPassword(email: String, password: String): Outcome {
         if (!configured) return Outcome.NotConfigured
@@ -74,6 +136,41 @@ class SupabaseAuthClient internal constructor(
                 SupabaseAuthApi.GRANT_PASSWORD,
                 PasswordGrantBody(email = email.trim(), password = password),
             )
+        }
+    }
+
+    /**
+     * Register a new account, and report which of the two success shapes came
+     * back (see [SignUpOutcome]).
+     *
+     * The password travels to Supabase and nowhere else. It is not put in a log
+     * line, an exception message or a UI state here, and this class holds no
+     * reference to the FitQuest backend — the credential belongs to the identity
+     * provider, and our API has no use for it.
+     *
+     * Failure classification is deliberately NOT the sign-in one. A 400 from the
+     * token endpoint means "wrong password"; a 400 from signup means one of
+     * several things the user can act on differently, so the body's
+     * `error_code` is read to tell them apart — and every step of that reading
+     * is total, so a duplicate-account or weak-password rejection is a value the
+     * screen renders, never an exception that reaches the top of the app.
+     */
+    suspend fun signUp(email: String, password: String): SignUpOutcome {
+        if (!configured) return SignUpOutcome.NotConfigured
+        return try {
+            api.signUp(SignUpBody(email = email.trim(), password = password)).toSignUpOutcome()
+        } catch (e: HttpException) {
+            mapSignUpError(e)
+        } catch (e: JsonParseException) {
+            SignUpOutcome.MalformedResponse
+        } catch (e: MalformedJsonException) {
+            SignUpOutcome.MalformedResponse
+        } catch (e: IOException) {
+            SignUpOutcome.NetworkError
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            SignUpOutcome.MalformedResponse
         }
     }
 
@@ -153,26 +250,138 @@ class SupabaseAuthClient internal constructor(
         else -> Outcome.ServerError(e.code())
     }
 
+    /**
+     * Classify a rejected signup.
+     *
+     * The body's `error_code` is what separates the failures a user can act on
+     * from one another; the HTTP status alone cannot, because GoTrue reports
+     * "email already registered", "password too weak" and "address malformed"
+     * alike as 400/422.
+     *
+     * An unrecognised error — including one whose body could not be read at all
+     * — falls through to [SignUpOutcome.ServerError]. That is the deliberate
+     * direction to fail in: the screen renders it as a generic retryable
+     * failure, whereas guessing would let us tell someone their email is taken
+     * when we do not actually know that.
+     */
+    private fun mapSignUpError(e: HttpException): SignUpOutcome {
+        val code = readAuthError(e)
+            ?.let { it.error_code ?: it.error }
+            .orEmpty()
+            .trim()
+            .lowercase()
+
+        return when (code) {
+            "user_already_exists", "email_exists", "email_taken" ->
+                SignUpOutcome.EmailAlreadyRegistered
+            "weak_password" -> SignUpOutcome.WeakPassword
+            "email_address_invalid", "validation_failed" -> SignUpOutcome.InvalidEmail
+            // Its own code, but the same retryable meaning as the status.
+            "over_email_send_rate_limit", "over_request_rate_limit" ->
+                SignUpOutcome.ServerError(429)
+            else -> SignUpOutcome.ServerError(e.code())
+        }
+    }
+
+    /**
+     * The error body, or null when there is not a readable one.
+     *
+     * Never throws, and that is the entire point: `errorBody()` is absent on a
+     * response with no body, `string()` throws on a truncated one, and Gson
+     * throws on a body that is not JSON. All three are ordinary occurrences on
+     * an error path, and none of them is allowed to become a crash — which is
+     * exactly what "duplicate-account and weak-password errors must not crash
+     * the app" requires, since the interesting error bodies are the ones most
+     * likely to be proxied or rewritten by something in front of Supabase.
+     */
+    private fun readAuthError(e: HttpException): SupabaseAuthErrorDto? = runCatching {
+        val body = e.response()?.errorBody()?.string()
+        if (body.isNullOrBlank()) null
+        else Gson().fromJson(body, SupabaseAuthErrorDto::class.java)
+    }.getOrNull()
+
     private fun SupabaseTokenDto.toTokens(
         fallbackUserId: String?,
         fallbackEmail: String?,
+    ): AuthTokens? = assembleTokens(
+        accessToken = access_token,
+        refreshToken = refresh_token,
+        expiresAt = expires_at,
+        expiresIn = expires_in,
+        userId = user?.id?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackUserId?.trim()?.takeIf { it.isNotEmpty() },
+        email = user?.email?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackEmail,
+    )
+
+    /**
+     * Which of the two legitimate signup shapes this body is — or neither.
+     *
+     * The test is "did the response attempt to carry a session at all", not
+     * "does it carry a complete one". A body with an access token and no
+     * refresh token has attempted a session and failed to finish it — a
+     * contract change, and emphatically not a pending account. Only a response
+     * with NEITHER token field is a candidate for confirmation-required, and
+     * even then it has to name a user to be believed.
+     */
+    private fun SupabaseSignUpDto.toSignUpOutcome(): SignUpOutcome {
+        val hasAccess = !access_token.isNullOrBlank()
+        val hasRefresh = !refresh_token.isNullOrBlank()
+
+        if (hasAccess || hasRefresh) {
+            val tokens = assembleTokens(
+                accessToken = access_token,
+                refreshToken = refresh_token,
+                expiresAt = expires_at,
+                expiresIn = expires_in,
+                userId = user?.id?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: id?.trim()?.takeIf { it.isNotEmpty() },
+                email = user?.email?.trim()?.takeIf { it.isNotEmpty() } ?: email,
+            )
+            return tokens?.let { SignUpOutcome.SessionCreated(it) }
+                ?: SignUpOutcome.MalformedResponse
+        }
+
+        // No session at all: the confirmation-required shape, but only if the
+        // body actually names somebody. A 2xx that names nobody means the
+        // contract changed, and answering "check your email" would send the
+        // user off to wait for a message that nothing is going to send.
+        val identified = listOf(user?.id, id, user?.email, email).any { !it.isNullOrBlank() }
+        return if (identified) SignUpOutcome.ConfirmationRequired
+        else SignUpOutcome.MalformedResponse
+    }
+
+    /**
+     * The one place a session is assembled from wire fields.
+     *
+     * Sign-in, refresh and signup all return the same
+     * `access_token`/`refresh_token`/`expires_*` shape, and three copies of
+     * "which of these are required" is three places for them to drift apart.
+     * Returns null when the body does not carry everything a usable session
+     * needs; each caller turns that into its own "malformed" outcome.
+     */
+    private fun assembleTokens(
+        accessToken: String?,
+        refreshToken: String?,
+        expiresAt: Long?,
+        expiresIn: Long?,
+        userId: String?,
+        email: String?,
     ): AuthTokens? {
-        val access = access_token?.trim().orEmpty()
-        val refresh = refresh_token?.trim().orEmpty()
-        val userId = user?.id?.trim()?.takeIf { it.isNotEmpty() }
-            ?: fallbackUserId?.trim()?.takeIf { it.isNotEmpty() }
-        if (access.isEmpty() || refresh.isEmpty() || userId == null) return null
+        val access = accessToken?.trim().orEmpty()
+        val refresh = refreshToken?.trim().orEmpty()
+        val id = userId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (access.isEmpty() || refresh.isEmpty()) return null
 
         // Supabase sends `expires_at` as an absolute epoch second; `expires_in`
         // is the fallback for responses that only carry the relative form.
-        val expiry = expires_at ?: expires_in?.let { nowEpochSeconds() + it } ?: return null
+        val expiry = expiresAt ?: expiresIn?.let { nowEpochSeconds() + it } ?: return null
 
         return AuthTokens(
             accessToken = access,
             refreshToken = refresh,
             expiresAtEpochSeconds = expiry,
-            userId = userId,
-            email = user?.email?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackEmail,
+            userId = id,
+            email = email,
         )
     }
 
@@ -230,19 +439,4 @@ class SupabaseAuthClient internal constructor(
             )
         }
     }
-}
-
-/**
- * Adds Supabase's `apikey` header. This is the PUBLISHABLE anon key — it ships
- * inside every Supabase client app and confers no authority on its own; the
- * user's access token, never this key, is what the FitQuest backend verifies.
- * The service-role key must never appear in this app.
- */
-private class ApiKeyInterceptor(private val anonKey: String) : Interceptor {
-    override fun intercept(chain: Interceptor.Chain): Response =
-        chain.proceed(
-            chain.request().newBuilder()
-                .header("apikey", anonKey)
-                .build()
-        )
 }

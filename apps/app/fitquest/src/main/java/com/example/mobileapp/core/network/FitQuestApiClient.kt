@@ -1,5 +1,6 @@
 package com.example.mobileapp.core.network
 
+import com.example.mobileapp.core.config.BackendEndpoint
 import okhttp3.Authenticator
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -8,9 +9,25 @@ import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
 
 /**
- * Builds the [FitQuestApi] Retrofit instance against the configurable
- * backend base URL (BuildConfig.BACKEND_BASE_URL, set via BACKEND_BASE_URL in
- * apps/app/.env — defaults to the emulator host alias http://10.0.2.2:8000/).
+ * Builds the [FitQuestApi] Retrofit instance against the backend URL
+ * [BackendEndpoint] currently names.
+ *
+ * [baseUrl] is the flavour's compiled `BACKEND_BASE_URL` (set via
+ * BACKEND_BASE_URL in apps/app/.env for `local`, hardcoded for `railway`). It
+ * is used for two things and no others:
+ *
+ *  * as Retrofit's base URL, which fixes the URL *shape* — the path every
+ *    endpoint is resolved against — and is the address a request falls back to
+ *    if the rewriter declines to act; and
+ *  * as [BackendBaseUrlInterceptor]'s placeholder, from which it derives the
+ *    base path it has to replace.
+ *
+ * Passing both from one argument is deliberate: the rewriter has to agree
+ * exactly with the URL Retrofit was built with, and two separate call sites for
+ * that value is a way for them to disagree silently.
+ *
+ * The actual host is resolved per request — see [BackendBaseUrlInterceptor] for
+ * why, and for why an early request cannot pin a stale one.
  *
  * M11 (F-04): every request this client makes is authenticated. The two
  * collaborators are passed in rather than constructed here so that this class
@@ -30,6 +47,7 @@ object FitQuestApiClient {
 
     fun create(
         baseUrl: String,
+        endpoint: BackendEndpoint,
         authInterceptor: Interceptor,
         authenticator: Authenticator,
     ): FitQuestApi {
@@ -44,6 +62,10 @@ object FitQuestApiClient {
             // 200-or-504 response instead of a spurious NetworkError.
             .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
+            // Registered FIRST: it decides which host the request is for, and
+            // everything after it (the bearer token above all) should see the
+            // URL that will actually be used.
+            .addInterceptor(BackendBaseUrlInterceptor(endpoint, baseUrl))
             .addInterceptor(authInterceptor)
             .authenticator(authenticator)
             .build()

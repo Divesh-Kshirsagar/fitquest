@@ -1,4 +1,6 @@
 """Phase 4C.2 Gemini LLM-provider tests (httpx mocked — zero API calls)."""
+import logging
+
 import httpx
 import pytest
 
@@ -18,9 +20,10 @@ DUMMY_KEY = "test-key-do-not-use"
 
 
 class FakeResponse:
-    def __init__(self, payload=None, status_code=200):
+    def __init__(self, payload=None, status_code=200, text=""):
         self._payload = payload
         self.status_code = status_code
+        self.text = text
 
     def json(self):
         if self._payload is None:
@@ -81,6 +84,19 @@ def test_http_error_is_sanitized(monkeypatch):
         GeminiLLMProvider(api_key=DUMMY_KEY).generate("p")
     assert "HTTP 429" in str(excinfo.value)
     assert DUMMY_KEY not in str(excinfo.value)
+
+
+def test_http_error_log_redacts_key_echoed_by_provider(monkeypatch, caplog):
+    # An upstream body may echo the credential; the logged reason must not.
+    body = '{"error": {"message": "bad key ' + DUMMY_KEY + '"}}'
+    monkeypatch.setattr(
+        httpx, "post", lambda *a, **k: FakeResponse(status_code=401, text=body)
+    )
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(LLMProviderError):
+            GeminiLLMProvider(api_key=DUMMY_KEY).generate("p")
+    assert "<redacted>" in caplog.text
+    assert DUMMY_KEY not in caplog.text
 
 
 def test_timeout_maps_to_typed_error(monkeypatch):
@@ -211,6 +227,30 @@ def test_agentrouter_http_error_is_sanitized(monkeypatch):
         ).generate("p")
     assert "HTTP 429" in str(excinfo.value)
     assert DUMMY_KEY not in str(excinfo.value)
+
+
+def test_agentrouter_http_error_logs_upstream_reason(monkeypatch, caplog):
+    # Live incident 2026-10-14: an expired gateway token answers 401 with the
+    # cause only in the body ("该令牌已过期" — the token has expired), so the
+    # status-only error left the Railway log unable to tell it apart from any
+    # other 401. The reason is logged; the client-facing message stays
+    # status-only.
+    body = (
+        '{"error":{"message":"该令牌已过期 (request id: '
+        '20261014181545917943219pzxr7Uk0zl2uA)","type":"new_api_error"}}'
+    )
+    monkeypatch.setattr(
+        httpx, "post", lambda *a, **k: FakeResponse(status_code=401, text=body)
+    )
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(LLMProviderError) as excinfo:
+            AgentRouterLLMProvider(
+                api_key=DUMMY_KEY, base_url="https://gw.example.com/v1"
+            ).generate("p")
+    assert "HTTP 401" in caplog.text
+    assert "该令牌已过期" in caplog.text
+    assert DUMMY_KEY not in caplog.text
+    assert "该令牌已过期" not in str(excinfo.value)
 
 
 def test_agentrouter_malformed_no_choices(monkeypatch):

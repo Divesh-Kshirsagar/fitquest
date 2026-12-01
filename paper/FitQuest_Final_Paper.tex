@@ -1,0 +1,1170 @@
+%=============================================================================
+%  FitQuest --- Final Paper
+%  Grenze Scientific Society conference format (A4, two-column, 9 pt body)
+%  Compile:  tectonic -X compile FitQuest_Final_Paper.tex
+%=============================================================================
+\documentclass[9pt,a4paper,twocolumn]{extarticle}
+
+\usepackage[a4paper,top=3.25cm,bottom=3.25cm,left=3cm,right=2.5cm,columnsep=0.6cm]{geometry}
+\usepackage{mathptmx}          % Times New Roman body + math
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{array}
+\usepackage{ragged2e}          % \RaggedRight keeps hyphenation inside p{} cells
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage{url}
+
+%--- page furniture -----------------------------------------------------------
+\pagestyle{empty}              % template: "Do not add page numbers"
+\setlength{\parindent}{0pt}    % template: no indentation for any paragraph
+\setlength{\parskip}{0pt}      % template: no space between paragraphs
+
+%--- numbering: Roman sections, lettered subsections --------------------------
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\Alph{subsection}}
+\renewcommand{\thetable}{\Roman{table}}   % template & reference: TABLE I, II, ...
+\setcounter{secnumdepth}{2}
+
+% A cross-reference to a subsection must carry its parent section, so that
+% \ref{sec:privacy} yields "III-E" while the heading itself stays "E."  The
+% \p@ hook is expanded when the label is written, so this needs no per-label
+% bookkeeping and works for forward references.
+\makeatletter
+\renewcommand{\p@subsection}{\thesection-}
+\makeatother
+
+%--- headings -----------------------------------------------------------------
+% Section: 10 pt, centred, Roman numeral + period, small caps.
+\titleformat{\section}
+  {\normalfont\fontsize{10}{12}\selectfont\centering\scshape}
+  {\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{12pt}{6pt}
+
+% Subsection: 10 pt italic, left justified, lettered.
+\titleformat{\subsection}
+  {\normalfont\fontsize{10}{12}\selectfont\itshape}
+  {\thesubsection.}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{6pt}{3pt}
+
+% Run-in italic lead-in (unnumbered), used inside evaluation subsections.
+\titleformat{\paragraph}[runin]
+  {\normalfont\itshape}{}{0em}{}
+\titlespacing*{\paragraph}{0pt}{4pt}{0.5em}
+
+%--- captions -----------------------------------------------------------------
+\captionsetup{font={footnotesize},labelfont=sc,labelsep=period,
+              justification=centering,skip=4pt}
+\captionsetup[table]{position=above}
+\captionsetup[figure]{position=below,name=Fig.}
+
+%--- misc ---------------------------------------------------------------------
+\setlength{\tabcolsep}{3.5pt}
+\setlist{nosep,leftmargin=1.1em,topsep=2pt,itemsep=1pt}
+\renewcommand{\arraystretch}{1.0}
+\newcommand{\tabfont}{\fontsize{8}{9.5}\selectfont}
+\newcommand{\figholder}[2]{%
+  \fbox{\parbox[c][1.4cm][c]{0.94\columnwidth}{\centering\tabfont
+  \textbf{[INSERT #1 HERE]}\\[2pt]
+  \textit{#2}}}}
+
+\begin{document}
+
+%=============================================================================
+%  TITLE BLOCK (spans both columns)
+%=============================================================================
+\twocolumn[
+\begin{center}
+{\fontsize{20}{23}\selectfont
+FitQuest: A Privacy-Preserving, Territory-Based Gamified Fitness
+Ecosystem Integrating Blockchain Ownership and Machine Learning Coaching\par}
+\vspace{8pt}
+
+{\fontsize{10}{12}\selectfont
+Anuradha Hiwase\textsuperscript{1}\quad Om Ingle\textsuperscript{1}\quad
+Divesh Kshirsagar\textsuperscript{1}\quad Atul Thakre\textsuperscript{1}\\[2pt]
+Anuj Bolewar\textsuperscript{1}\quad Khushi Vegad\textsuperscript{1}\par}
+\vspace{4pt}
+
+{\fontsize{9}{11}\selectfont
+\textsuperscript{1}Department of Computer Science and Engineering
+(Artificial Intelligence and Machine Learning),\\ Yeshwantrao Chavan College
+of Engineering, Nagpur, Maharashtra, India\par}
+\vspace{3pt}
+
+{\fontsize{9}{11}\selectfont
+Email: anuradhahiwase01@gmail.com, omingle71@gmail.com,
+divesh.kshirsagar42@gmail.com,\\ atulthakrelrat3094@gmail.com,
+bolewara@gmail.com, khushivegad12@gmail.com\par}
+\end{center}
+\vspace{6pt}
+]
+
+%=============================================================================
+%  ABSTRACT + INDEX TERMS  (left column, body type)
+%=============================================================================
+\textbf{\textit{Abstract}}---\textit{Physical inactivity remains one of the most
+significant modifiable risks to public health, yet fitness applications lose
+the large majority of their users within the first weeks of installation.
+FitQuest addresses three causes of that attrition inside one mobile ecosystem:
+engagement decay, the tension between location-based function and location
+privacy, and coaching that cannot respond to a user's context. Each GPS fix is
+converted to a hexagonal H3 cell on the device before any transmission, so
+persisted activity records identify a cell rather than a position. Territory is
+contested through a step-denominated mechanic in which cells are claimed,
+reinforced, and taken from rivals. Coaching messages are grounded in a curated
+public-health corpus retrieved by dense vector search and composed by a
+language model restricted to that retrieved context. Ownership of territory is
+provided by an independently maintained ERC-721 subsystem reached through a
+narrow ownership interface. We report a reproducible feasibility study of
+gradient-boosted behavioural prediction on synthetic activity data: forecasting
+three-day disengagement, the model reaches a test ROC-AUC of 0.913 against a
+persistence baseline of 0.795, with precision 73.8\%, recall 92.9\%, and
+specificity 70.85\% at a threshold selected on validation data alone. A
+two-week pilot ($n = 20$) provides preliminary evidence of improved short-term
+engagement relative to step counting alone. Components are labelled throughout
+as implemented, experimentally evaluated, or proposed.}
+
+\vspace{3pt}
+\textbf{\textit{Index Terms}}---Gamification, blockchain, non-fungible tokens,
+H3 geospatial indexing, privacy-preserving location tracking, machine learning
+coaching, mobile health.
+
+%=============================================================================
+\section{Introduction}
+%=============================================================================
+
+Physical inactivity is among the most significant and least adequately
+addressed public health challenges of the present decade \cite{who}. Despite
+widespread adoption of wearable trackers and mobile health applications, the
+underlying problem of sustaining activity over months rather than days remains
+unresolved \cite{bull}. Industry telemetry indicates that roughly 96\% of
+fitness-application users abandon the application within their first month
+\cite{flurry}.
+
+Three interconnected failures explain this pattern. The first is
+\emph{engagement decay}. Most fitness applications layer game elements such as
+badges and streaks onto conventional step counting without reorganising the
+core experience around them \cite{hamari}; the resulting engagement spike is
+short-lived and does not address the motivational structures that sustain
+activity \cite{mazeas}. The second is the \emph{privacy--functionality
+tension}. Location-aware fitness applications require position to function,
+but retaining precise coordinates accumulates movement histories that expose
+home, workplace, and routine; de-identified traces alone are frequently enough
+to re-identify an individual \cite{demontjoye}. The third is \emph{generic
+coaching}. Motivational content in most applications is drawn from static,
+rule-triggered templates that cannot condition on current context, and
+personalisation driven by learned behavioural signals measurably outperforms
+static messaging in mobile health interventions \cite{williams}.
+
+FitQuest is a mobile fitness ecosystem designed so that all three failures are
+addressed by one architecture rather than by separate features. Its organising
+device is territory: the physical world is discretised into hexagonal cells,
+and a user's walks convert into claims on those cells. Ownership is contestable
+and permanent enough to constitute a stake, which prior work associates with
+stronger attachment than transient location-based interactions
+\cite{papangelis}. Because a cell is claimed by walking within it, a larger
+share of the user's movement is captured as game state, and because coaching is
+grounded in retrieved public-health guidance, the guidance can reference the
+user's own territory rather than addressing a generic user.
+
+\subsection{Contributions}
+The paper makes the following contributions:
+\begin{enumerate}[label=\arabic*)]
+\item An integrated mobile fitness architecture that combines hexagonal
+territorial gamification, independently maintained blockchain ownership, and
+retrieval-grounded coaching under a single on-device privacy boundary.
+\item An on-device geospatial abstraction in which positions are converted to
+H3 cells before network transmission, with the resulting location quantisation
+expressed as a dimensionally consistent ratio between cell edge length and
+positioning accuracy (Section~\ref{sec:privacy}).
+\item A step-denominated territorial contest, implemented as part of the
+deployed system, in which cells are claimed, reinforced, and transferred
+according to an accumulating defence score (Section~\ref{sec:territory}).
+\item An ownership subsystem of four ERC-721 contracts, maintained independently
+of the core application and reached through a narrow ownership interface, so
+that either side can evolve without changes to the other
+(Section~\ref{sec:blockchain}).
+\item A reproducible feasibility study of gradient-boosted behavioural
+prediction as the timing signal for coaching, evaluated with time-aware splits
+against a persistence baseline (Section~\ref{sec:ml}).
+\item Preliminary between-subjects evidence on short-term engagement from a
+two-week pilot (Section~\ref{sec:pilot}).
+\end{enumerate}
+We distinguish throughout between components that are implemented, components
+that have been experimentally evaluated, and components that are proposed
+architecture; Table~\ref{tab:status} states this classification per component.
+
+%=============================================================================
+\section{Related Work}\label{sec:related}
+%=============================================================================
+
+\subsection{Gamification for Physical Activity}
+Gamification has been studied extensively as a means of increasing physical
+activity \cite{hamari,schoeppe}. Meta-analytic evidence consistently reports
+short-term gains that attenuate beyond roughly four to eight weeks
+\cite{schoeppe}, and the recurring explanation is that game elements are
+applied as decoration over an unchanged tracking interface rather than as the
+organising structure of the product \cite{mazeas}. Location-based games supply
+the clearest counter-example: Pok\'emon GO produced measurable increases in
+daily walking during its initial period of adoption \cite{park}. Papangelis et
+al. \cite{papangelis} contrast temporary location-based interactions with
+durable territorial ownership in such games, reporting that the latter produces
+markedly stronger psychological attachment. Work on retention in fitness
+gamification reaches a consistent conclusion, that ownership combined with
+social competition outperforms passive tracking over longer horizons
+\cite{cheng}.
+
+\subsection{Blockchain-Based Digital Ownership}
+Blockchain provides an ownership model in which records are cryptographically
+verifiable and do not depend on the continued operation of a single
+organisation \cite{nakamoto,ali}. The ERC-721 standard represents unique items
+as individually owned and transferable assets \cite{erc721}. FitQuest builds
+its ownership layer on Base, an Ethereum Layer-2 rollup, which reduces
+transaction cost by one to two orders of magnitude relative to mainnet while
+preserving EVM compatibility \cite{base}. Prior analysis of secondary-market
+structure informs the royalty design \cite{ante}, and the
+Checks-Effects-Interactions pattern informs the escrow logic in the auction
+contract \cite{kim}.
+
+\subsection{Privacy-Preserving Location Representation}
+De Montjoye et al. \cite{demontjoye} showed that removing identifiers from
+mobility traces does not prevent re-identification, since movement patterns are
+themselves highly distinctive. Spatial aggregation with minimum cell-size
+thresholds provides formal guarantees without necessarily degrading service
+quality \cite{dwork}. Uber's H3 system supplies a hierarchical discrete global
+grid suitable for such aggregation \cite{h3,brodsky}, and hexagonal
+discretisation has been evaluated specifically for mobile health aggregation,
+where cell-level representation bounds re-identification risk for
+single-day trajectories \cite{li}. The distinction between that body of work
+and FitQuest is placement: the abstraction here is applied on the device,
+before transmission, rather than at a server that has already received
+coordinates.
+
+\subsection{Machine Learning for Health Coaching}
+Personalising persuasive strategy through learned behavioural signals
+outperforms static messaging \cite{williams}, and context-aware coaching that
+incorporates temporal and behavioural signals achieves the best
+engagement-prediction accuracy \cite{shu}. Gradient boosting over multi-modal
+behavioural features performs well for activity prediction under
+resource constraints \cite{zhang}, and XGBoost \cite{chen} provides the
+implementation used here. Retrieval-augmented generation grounds generated text
+in an external corpus rather than in parametric memory \cite{lewis,gao}, and
+evaluation of language models as health coaches finds that faithfulness and
+safety constraints must be enforced jointly \cite{sun} --- a constraint that
+shapes the grounded, context-restricted design described in
+Section~\ref{sec:coach}.
+
+\subsection{Comparative Positioning}
+Table~\ref{tab:compare} compares FitQuest with representative systems.
+Pok\'emon GO and Ingress maintain server-authoritative ownership over zones and
+retain raw coordinates on centralised infrastructure \cite{papangelis,park}.
+Strava demonstrates the motivational effect of competitive ranking on segments,
+but centralised aggregation of its heatmap data disclosed sensitive facility
+locations, illustrating the risk that motivates on-device abstraction
+\cite{demontjoye,strava}. STEPN established move-to-earn at scale but attaches
+ownership to footwear assets rather than to place \cite{stepn}. Across the
+systems surveyed here, none combines hexagonal territory mechanics, externally
+verifiable ownership, on-device geospatial abstraction, and retrieval-grounded
+coaching in one mobile application; we do not claim this exhaustively.
+
+\begin{table}[t]
+\centering
+\caption{Comparison of Territorial Fitness and Coaching Systems}
+\label{tab:compare}
+\tabfont
+\begin{tabular}{|>{\RaggedRight\arraybackslash}p{1.3cm}|>{\RaggedRight\arraybackslash}p{1.45cm}|>{\RaggedRight\arraybackslash}p{1.3cm}|>{\RaggedRight\arraybackslash}p{2.35cm}|}
+\hline
+\textbf{System} & \textbf{Territory / Ownership} & \textbf{Location Privacy} & \textbf{Coaching}\\
+\hline
+Pok\'emon GO, Ingress & Zones, server-side & Raw GPS stored & None\\
+\hline
+Strava & Segment boards, server-side & Raw GPS stored & None\\
+\hline
+STEPN & NFT footwear assets & Raw GPS stored & None\\
+\hline
+FitQuest (this work) & H3 cells; independent ownership & On-device H3 abstraction & Prediction and retrieval\\
+\hline
+\end{tabular}
+\end{table}
+
+%=============================================================================
+\section{System Design and Methodology}\label{sec:design}
+%=============================================================================
+
+\subsection{Design Goals}
+FitQuest is organised around five requirements. (1) \emph{Privacy by
+construction}: position is generalised on the device, and the persisted record
+of a walk is a set of cell identifiers and step counts rather than a
+coordinate trace. (2) \emph{Verifiable ownership}: territory ownership should be
+attributable through a durable record that can be maintained and audited
+independently of the core application, rather than existing only inside one
+operator's database. (3) \emph{Adaptivity}: coaching responds to the user's
+current behavioural state rather than to fixed rules. (4) \emph{Accessibility}:
+the core loop requires only walking and a smartphone. (5) \emph{Separability}:
+the core application remains functional when the ownership subsystem is
+unavailable, which is the ordinary condition during offline capture.
+
+\subsection{System Architecture}
+Figure~\ref{fig:arch} shows the architecture. The boundary between device and
+network coincides with the privacy boundary: the Android client acquires
+position through the fused location provider and performs H3 conversion
+locally, so no coordinate is transmitted for activity records. Everything
+beyond that boundary is served by a single modular backend application, with
+domain modules for run ingestion and territory state, map queries, user
+profiles, leaderboards, and coaching. Persistence is PostgreSQL, with a vector
+column used for coaching retrieval. Coaching and territory events are
+dispatched by an in-process trigger engine and delivered to the client over a
+WebSocket channel.
+
+\begin{figure}[t]
+\centering
+\figholder{FIGURE 1}{FitQuest system architecture. Redraw required --- see Section ``Figures Requiring Manual Insertion'' for the exact source image and the corrections it needs.}
+\caption{FitQuest system architecture: on-device H3 abstraction, modular
+backend application, PostgreSQL with vector retrieval, and the separately
+maintained ownership subsystem behind an ownership interface.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Scalable Architecture and Planned Evolution}
+In-process dispatch is adequate for a single-node deployment but couples event
+production to the request lifecycle and prevents independent scaling of event
+consumers. The target architecture moves event handling to a distributed log so
+that location, capture, and coaching-trigger events are decoupled from the
+services that consume them, and decomposes the backend into independently
+deployable services along the module boundaries already present in the code.
+This decomposition is proposed architecture: it is not implemented in the
+current system, and no deployed component depends on a message broker.
+
+\subsection{Territory Model and Gamification Mechanics}\label{sec:territory}
+FitQuest implements a territorial contest in which the currency of ownership is
+walking. Each H3 cell carries an owner and a \emph{defence score}, expressed in
+steps. A cell with no owner is claimed by the first user to record steps within
+it, and that user's step count in the cell becomes the initial defence score. A
+user returning to a cell they already hold increases its defence score by the
+steps recorded, reinforcing it. A rival may take a cell only by recording more
+steps within it than the defender's accumulated defence score, at which point
+ownership transfers and the defence score resets to the challenger's count.
+Table~\ref{tab:turf} states these transitions. The design consequence is that
+ownership is a continuous contest rather than a threshold crossing: holding
+territory requires continued walking, and the cost of taking territory rises
+with the defender's accumulated investment.
+
+\begin{table}[t]
+\centering
+\caption{Implemented Territory Transitions}
+\label{tab:turf}
+\tabfont
+\begin{tabular}{|>{\RaggedRight\arraybackslash}p{1.55cm}|>{\RaggedRight\arraybackslash}p{2.6cm}|>{\RaggedRight\arraybackslash}p{1.0cm}|}
+\hline
+\textbf{Condition} & \textbf{Effect} & \textbf{XP}\\
+\hline
+Cell unowned & Claim; defence score set to steps recorded & $+50$\\
+\hline
+Owner is self & Defence score increased by steps recorded & $+10$\\
+\hline
+Owner is rival, steps $>$ defence & Ownership transfers; defence score set to challenger's steps & $+100$\\
+\hline
+Owner is rival, steps $\leq$ defence & No change & $0$\\
+\hline
+\end{tabular}
+\end{table}
+
+Alongside the territorial contest, the system maintains the progression
+mechanics that give the loop continuity across sessions: experience points
+accrued from the transitions above, a cumulative lifetime step total, per-day
+counts of cells owned, captured, and lost, an accumulated defence-step total,
+completion of a daily step goal, and a leaderboard ranking users by territorial
+and activity measures. Fixed daily step thresholds raise milestone events, and
+each of these event classes is subject to a cooldown so that a single session
+cannot flood the coaching channel.
+
+The contest above is the deployed instantiation of a more general model. Let
+$D(u,h,s)$ and $T(u,h,s)$ denote respectively the distance travelled in metres
+and the dwell time in seconds accumulated by user $u$ within cell $h$ during
+session $s$. The capture score is
+\begin{equation}
+C(u,h,s) = \alpha D(u,h,s) + \beta T(u,h,s),
+\end{equation}
+with $\alpha = 0.7$ and $\beta = 0.3$ weighting active movement above passive
+presence, so that a cell is captured once $C \geq \tau_c$ with
+$\tau_c = 100$. The weighting reflects the design intent that a cell held by
+passing through it should be easier to take than one held by sustained
+occupation. Under this model the deployed mechanic corresponds to the distance
+term with the accumulated defence score acting as the opposing threshold;
+dwell time and the temporal terms below are specified in the model but are not
+realised in the current build. Territory condition evolves as
+\begin{equation}
+H(h,t) = \max\bigl(0,\, H_0 - \lambda\lfloor t-t_{\mathrm{def}}\rfloor_d\bigr),
+\end{equation}
+with initial condition $H_0 = 100$, decay rate $\lambda = 10$ per day, and
+$\lfloor \cdot \rfloor_d$ denoting whole days elapsed since the cell was last
+defended at $t_{\mathrm{def}}$. Under the full model a cell whose condition
+falls below 30 becomes contestable at reduced cost, and a cell reaching zero
+returns to the unclaimed pool, which converts the incentive to revisit into a
+temporal rather than a purely competitive pressure.
+
+\subsection{Privacy Model: On-Device H3 Abstraction}\label{sec:privacy}
+The world is partitioned with the H3 hierarchical hexagonal grid
+\cite{h3,brodsky}. The deployed system operates at resolution 10, at which the
+mean cell area is $0.0150\ \mathrm{km^2}$ and the mean cell edge length is
+$75.9\ \mathrm{m}$. A position $(\varphi,\lambda)$ is converted on the device
+to a cell index, and only the index and the step count recorded within the cell
+are transmitted. The database schema contains no latitude or longitude column
+for activity records, and a walk is therefore recoverable as a sequence of
+cells rather than as a track.
+
+The location quantisation introduced by abstraction is a ratio of two lengths:
+\begin{equation}
+A(r) = \frac{L(r)}{\sigma_{\mathrm{GPS}}},
+\end{equation}
+where $L(r)$ is the mean cell edge length at resolution $r$ and
+$\sigma_{\mathrm{GPS}}$ is the positioning accuracy of the device. Because
+numerator and denominator share units, $A$ is dimensionless and is read as the
+factor by which the representative spatial scale of a cell exceeds positioning
+precision. Table~\ref{tab:h3} gives $L(r)$ and the resulting range of $A$ for
+consumer positioning accuracy between 3 and 5 m. At the deployed resolution 10
+the quantisation factor is 15--25$\times$; resolution 9 would place it at
+40--67$\times$. Resolution is therefore a tunable privacy parameter rather than
+a fixed property, and lowering it trades territorial granularity for
+coarser position resolution.
+
+\begin{table}[t]
+\centering
+\caption{H3 Cell Geometry and Resulting Location Quantisation $A = L(r)/\sigma_{\mathrm{GPS}}$, for $\sigma_{\mathrm{GPS}} \in [3,5]$ m}
+\label{tab:h3}
+\tabfont
+\begin{tabular}{|>{\RaggedRight\arraybackslash}p{1.35cm}|>{\RaggedRight\arraybackslash}p{1.6cm}|>{\RaggedRight\arraybackslash}p{1.4cm}|>{\RaggedRight\arraybackslash}p{2.05cm}|}
+\hline
+\textbf{Res.} & \textbf{Mean area} & \textbf{Mean edge $L(r)$} & \textbf{Quantisation $A$}\\
+\hline
+9 & $0.1053\ \mathrm{km^2}$ & 200.8 m & $40$--$67\times$\\
+\hline
+10 (deployed) & $0.0150\ \mathrm{km^2}$ & 75.9 m & $15$--$25\times$\\
+\hline
+\end{tabular}
+\end{table}
+
+Two qualifications belong with this claim. First, abstraction bounds the
+resolution at which a persisted record can locate a user; it does not by itself
+constitute a formal privacy guarantee such as differential privacy
+\cite{dwork}, and a sequence of cells visited over time still carries
+behavioural information even though no single cell identifies a position.
+Second, the generalisation applies to activity records. The client does send a
+latitudinal and longitudinal bounding box when requesting the territory
+overlay for the region currently displayed on the map, because the server must
+resolve which cells fall inside the viewport. That rectangle describes the
+visible map extent rather than the user's position within it, and it is not
+retained as part of the activity record; we state it because the stronger claim
+that no coordinate value ever crosses the network would be inaccurate.
+
+\subsection{Coaching Pipeline}\label{sec:coach}
+Coaching is a two-stage pipeline. Stage one estimates the user's behavioural
+state and determines whether an intervention is warranted. Stage two composes
+the message, grounded in retrieved public-health guidance.
+
+Stage one is a gradient-boosted decision-tree classifier, trained with XGBoost
+\cite{chen}, that predicts whether the user will be inactive across the
+following three days. The target is deliberately framed as disengagement rather
+than as challenge selection: the coaching pipeline requires a signal for
+\emph{when} to intervene, and the interaction logs required to learn which
+specific challenge a user would accept do not yet exist at a scale sufficient
+to train such a model. Features are historical only, computed from days up to
+and including the prediction day, and cover recent activity volume, goal
+attainment, territory holdings and losses, and defence effort. Section
+\ref{sec:ml} reports the evaluation.
+
+Stage two retrieves and composes. A curated corpus of public-health physical
+activity guidance is embedded into 1536-dimensional vectors and stored in a
+PostgreSQL vector column indexed for approximate nearest-neighbour search under
+cosine distance. At generation time the user's context --- recent activity,
+territory state, streak, and the trigger that fired --- is encoded as a query,
+the nearest passages above a similarity floor are retrieved, and a language
+model is instructed to compose a message grounded in those passages. The prompt
+restricts the model to the retrieved context and directs it away from medical
+advice, and generated responses are length-validated before being returned.
+Because the trigger engine may fire repeatedly within a session, responses are
+memoised against a fingerprint of the user's context, and only responses that
+pass validation are cached. Figure~\ref{fig:coach} shows the pipeline
+structure.
+
+\begin{figure}[t]
+\centering
+\figholder{FIGURE 2}{Two-stage coaching pipeline. Redraw required --- see Section ``Figures Requiring Manual Insertion''.}
+\caption{Two-stage coaching pipeline: behavioural-state prediction for
+intervention timing, followed by retrieval-grounded message generation.}
+\label{fig:coach}
+\end{figure}
+
+\subsection{Blockchain Ownership Layer}\label{sec:blockchain}
+Territory ownership is provided by a subsystem of four contracts maintained
+independently of the application described above. \textsc{TerritoryNFT}
+implements ERC-721 \cite{erc721} with ERC-2981 royalty support, gated minting,
+and token metadata held off-chain by content identifier.
+\textsc{TerritoryMarketplace} implements fixed-price listings with a platform
+fee and re-entrancy protection \cite{kim}. \textsc{TerritoryAuction}
+implements an ascending auction restricted to the rarest tier, with a
+boundary rule that extends the auction when a bid arrives near closing time and
+a minimum bid increment, using Checks-Effects-Interactions escrow.
+\textsc{TerritoryPaymentRouter} converts native-token payments into the
+stablecoin denomination used for settlement, so that a purchase can be
+initiated in either denomination. Rarity is assigned at mint time as set out in
+Table~\ref{tab:rarity}; the rarest tier is auction-only while all other tiers
+list at fixed price.
+
+\begin{table}[t]
+\centering
+\caption{Territory NFT Rarity Distribution}
+\label{tab:rarity}
+\tabfont
+\begin{tabular}{|c|c|c|}
+\hline
+\textbf{Tier} & \textbf{Supply share} & \textbf{Listing mode}\\
+\hline
+Common & 50\% & Fixed price\\
+\hline
+Rare & 25\% & Fixed price\\
+\hline
+Epic & 15\% & Fixed price\\
+\hline
+Legendary & 8\% & Fixed price\\
+\hline
+Mythic & 2\% & Auction only\\
+\hline
+\end{tabular}
+\end{table}
+
+\paragraph{Ownership interface.} The core application does not embed the
+ownership layer's implementation. It interacts with it through an interface
+with two responsibilities: requesting that a captured cell be minted as an
+owned asset, and querying current ownership for display. Contract internals,
+token-standard detail, marketplace and auction mechanics, metadata storage, and
+chain selection are all encapsulated behind that interface. The separation lets
+the contracts be extended or migrated without corresponding changes to the
+mobile or backend code, and lets the core application degrade to local
+territory when the ownership layer is unreachable --- the ordinary case during
+offline capture. We do not claim that the contracts reside in the application
+repository, and the subsystem is therefore evaluated on its own terms rather
+than as part of Section~\ref{sec:eval}.
+
+%=============================================================================
+\section{Implementation}\label{sec:impl}
+%=============================================================================
+
+\subsection{Mobile Client}
+The Android client separates rendering, state, and repository concerns.
+Continuous tracking runs as a foreground service with a persistent
+notification, as required by platform background-execution limits. Position
+fixes are requested at a two-second interval with high-accuracy priority, and
+each fix is converted locally to an H3 index at resolution 10 using the
+\texttt{h3-android} library (v4.4.0); the coordinate itself is not recorded,
+and cell boundaries are computed from the index for rendering. Territory is
+drawn on a MapLibre surface with a MapTiler basemap in four layers: outlines
+for the surrounding hex grid, fills for cells captured in the current session,
+fills for rival-held cells, and fills for server-confirmed territory owned by
+the user. Sessions are persisted locally and synchronised to the backend, where
+a client-generated session identifier makes a retried upload idempotent, so
+that a lost response cannot double-credit a walk.
+
+\subsection{Backend Services}
+The backend is a single FastAPI application in Python organised into domain
+modules with routers for run ingestion, territory and map queries, user
+profiles, leaderboards, coaching, and retrieval. Persistence uses PostgreSQL
+through an object-relational mapper with versioned schema migrations.
+Authentication is delegated to a managed identity provider: the client obtains
+access tokens from that provider, and the backend verifies each token
+asymmetrically against the provider's published signing keys, looked up by key
+identifier. Verification pins the signing algorithm to ES256, and enforces the
+audience, issuer, expiry, and subject claims, so that a token minted for a
+different audience or by a different project cannot authenticate. No password
+material and no shared signing secret exist in the backend: the backend holds
+only public keys, and account registration and credential handling occur at the
+provider. Requests are scoped to the authenticated subject, so territorial and
+activity data are readable only by their owner. The authorization surface is
+checked against the broken-object-level-authorization and
+unrestricted-resource-consumption categories of the OWASP API Security Top 10
+\cite{owasp}; we report no independent security assessment, and this is a
+design review rather than a penetration test.
+
+Run ingestion applies the territory transitions of Section~\ref{sec:territory}
+inside a single transaction together with the daily activity snapshot and the
+session ledger entry, so that a crash between commit and response cannot
+produce a partial credit. A coaching trigger engine then emits events for
+completed sessions, territory captures, and daily step milestones; each event
+carries a canonical deduplication key, and emission is strictly advisory, so a
+fault in the coaching path cannot fail an already-committed run. The engine
+applies per-trigger cooldowns and fans events out over a WebSocket channel.
+
+\subsection{Data, Storage, and Retrieval}
+PostgreSQL holds user accounts, territory ownership with defence scores and
+transfer counts, per-session and per-day activity records, and the retrieval
+corpus. The corpus is six curated documents of public-health physical activity
+guidance, chunked at a fixed character size with overlap and embedded into
+1536-dimensional vectors. Similarity search uses a graph index under cosine
+distance, over-fetching a candidate set then filtered by a similarity floor;
+four passages reach the language model. Retrieval tooling reports recall at $k$
+against labelled query sets, the only retrieval metric the implementation
+computes.
+
+\subsection{Implementation Status}
+Table~\ref{tab:status} states, for each component, whether it is implemented in
+the current system, experimentally evaluated, or proposed. This table is
+deliberate: several components of the design are specified more fully than the
+current build realises, and stating the boundary is preferable to implying that
+every specified mechanism is deployed.
+
+\begin{table}[t]
+\centering
+\caption{Component Implementation Status}
+\label{tab:status}
+\tabfont
+\begin{tabular}{|>{\RaggedRight\arraybackslash}p{2.85cm}|>{\RaggedRight\arraybackslash}p{1.9cm}|>{\RaggedRight\arraybackslash}p{1.45cm}|}
+\hline
+\textbf{Component} & \textbf{Status} & \textbf{Sec.}\\
+\hline
+On-device H3 conversion (res. 10) & Implemented & \ref{sec:privacy}\\
+\hline
+Territorial claim / reinforce / transfer & Implemented & \ref{sec:territory}\\
+\hline
+XP, lifetime steps, daily goals, leaderboard & Implemented & \ref{sec:territory}\\
+\hline
+Dwell-time and temporal decay terms & Specified, not deployed & \ref{sec:territory}\\
+\hline
+Backend, auth, account-scoped data & Implemented & \ref{sec:impl}\\
+\hline
+Behavioural prediction model & Evaluated (synthetic) & \ref{sec:ml}\\
+\hline
+Vector retrieval + grounded generation & Implemented & \ref{sec:coach}\\
+\hline
+Coaching quality evaluation & Not yet performed & \ref{sec:rag}\\
+\hline
+Ownership contracts & Independent subsystem & \ref{sec:blockchain}\\
+\hline
+Distributed event log, service split & Proposed & \ref{sec:design}\\
+\hline
+\end{tabular}
+\end{table}
+
+%=============================================================================
+\section{Experimental Evaluation}\label{sec:eval}
+%=============================================================================
+
+\paragraph{Data provenance.} The behavioural-prediction results in
+Section~\ref{sec:ml} are obtained from a synthetic activity simulation and
+establish that the pipeline trains, calibrates, and generalises across a
+temporal split. They are not evidence of predictive performance on real users,
+and no claim here rests on them as such. The pilot in Section~\ref{sec:pilot}
+is the only real-user data reported, and its scale is explicitly limited.
+
+\subsection{Behavioural Prediction Model}\label{sec:ml}
+\paragraph{Dataset and task.} The training artifact is a synthetic activity
+corpus covering 30 simulated users over 180 days, giving 5{,}400 daily
+observations and 21 features. Features are historical only, drawn from the
+prediction day and earlier, and cover activity volume over one-, three-, and
+seven-day windows, goal attainment, territory holdings, defence effort, and
+losses to rivals. The target is disengagement: whether the user records no
+activity on any of the following three days.
+
+\paragraph{Split and fitting.} The split is temporal rather than random, since a
+random split would place observations from the same user and adjacent days in
+both training and test partitions and inflate the result. Training uses
+observations dated on or before 17 May 2025 (4{,}110 rows). A three-day embargo
+follows, equal to the prediction horizon, so that no training row's outcome
+window reaches into the validation period. Validation covers 21 May to 9 June
+(600 rows) and test covers 10 to 26 June (510 rows).
+
+The classifier is XGBoost \cite{chen} with maximum depth 4, learning rate 0.1,
+$L_2$ regularisation 1.0, and column and row subsampling disabled. Training
+runs 200 boosting rounds with no early stopping, and the random seed and thread
+count are fixed, so the experiment is deterministic and reproduces exactly. The
+validation set is never passed to the training routine. The decision threshold
+is selected on validation data alone by maximising $F_1$ over a grid spanning
+0.01 to 0.99, and the selected value is then frozen and applied unchanged to
+the test partition. The chosen threshold is 0.27.
+
+\paragraph{Results.} Table~\ref{tab:ml} reports test-set performance for the
+classifier alongside two reference predictors. The persistence baseline
+predicts the next three days from the user's current-day activity status, which
+is a strong reference for this target because inactivity is autocorrelated.
+
+\begin{table}[t]
+\centering
+\caption{Behavioural Prediction: Test-Set Performance ($n = 510$)}
+\label{tab:ml}
+\tabfont
+\begin{tabular}{|>{\RaggedRight\arraybackslash}p{1.85cm}|c|c|c|}
+\hline
+\textbf{Metric} & \textbf{Majority} & \textbf{Persistence} & \textbf{XGBoost}\\
+\hline
+ROC-AUC & 0.500 & 0.795 & \textbf{0.913}\\
+\hline
+PR-AUC & 0.469 & 0.714 & \textbf{0.909}\\
+\hline
+Accuracy & 0.531 & 0.796 & \textbf{0.812}\\
+\hline
+Precision & 0.000 & \textbf{0.782} & 0.738\\
+\hline
+Recall & 0.000 & 0.782 & \textbf{0.929}\\
+\hline
+Specificity & 1.000 & \textbf{0.808} & 0.708\\
+\hline
+$F_1$ & 0.000 & 0.782 & \textbf{0.822}\\
+\hline
+Brier score & 0.249 & 0.204 & \textbf{0.118}\\
+\hline
+\end{tabular}
+\end{table}
+
+At the frozen threshold the classifier produces 222 true positives, 79 false
+positives, 192 true negatives, and 17 false negatives. Precision is 73.8\%,
+recall 92.9\%, specificity 70.85\%, $F_1$ 0.822, accuracy 81.2\%, balanced
+accuracy 0.819, and the Matthews correlation coefficient 0.647, with a negative
+predictive value of 0.919. Discrimination exceeds the persistence baseline by
+0.118 ROC-AUC, and the validation-to-test ROC-AUC gap is 0.018, which indicates
+that the temporal split did not produce substantial distribution shift. The
+Brier score of 0.118 is markedly better calibrated than either reference.
+
+The threshold explains the shape of these figures. Selecting for $F_1$ on
+validation pushes the operating point toward recall, so the model accepts a
+higher false-positive rate than the persistence baseline in exchange for
+missing far fewer genuinely disengaging users. In a coaching context, where a
+false positive costs an unnecessary message and a false negative costs a missed
+intervention, that asymmetry is the intended trade rather than an artefact.
+
+Figure~\ref{fig:feat} reports the ten highest-ranked features by gain share.
+Two features dominate: the daily step goal and the seven-day mean step count
+together account for approximately 71\% of total gain. The territorial and
+competitive features --- cells owned, defence ratio, defence steps, and losses
+--- contribute only a small fraction individually. This is a negative result
+about the territorial signal and we report it as such: on synthetic data, the
+gamification-derived features did not add materially beyond raw activity
+volume. Two explanations are plausible and the current evidence does not
+separate them. The simulation may generate territory state as a near
+deterministic function of activity volume, leaving the territorial features
+with no independent variance; or territorial engagement may genuinely not
+predict disengagement better than activity level. Distinguishing these
+requires real interaction logs, and is the principal motivation for the
+real-user retraining described in Section~\ref{sec:concl}.
+
+\begin{figure}[t]
+\centering
+\figholder{FIGURE 3}{Feature-importance chart. See Section ``Figures Requiring Manual Insertion''.}
+\caption{Feature importance by gain share for the behavioural prediction model.
+Two activity-volume features account for approximately 71\% of total gain;
+territorial features contribute little individually.}
+\label{fig:feat}
+\end{figure}
+
+\subsection{Retrieval-Augmented Coaching}\label{sec:rag}
+The retrieval path is implemented and instrumented for recall at $k$, but no
+formal evaluation of coaching quality has been performed. We therefore report
+no faithfulness, hallucination, or satisfaction metric for this component, and
+treat its quality as unmeasured rather than validated. The corpus is small ---
+six curated documents --- which bounds both the coverage of the retrieved
+context and the range of advice the generator can produce. Evaluating grounded
+generation against a context-attribution criterion, and expanding the corpus,
+are the specific steps this component requires before its output can be
+characterised.
+
+\subsection{Pilot Behavioural Study}\label{sec:pilot}
+A two-week between-subjects pilot enrolled 20 volunteers from the campus
+community, allocated to a FitQuest group ($n = 11$) and a step-counting control
+group ($n = 9$), with verbal informed consent obtained under institutional
+guidelines. The build used in the pilot had rule-based rather than learned
+coaching and no ownership layer, so the pilot evaluates the territorial
+mechanic and the mobile loop rather than the full architecture.
+Table~\ref{tab:pilot} summarises outcomes. Mann--Whitney $U$ tests indicate
+differences for daily active minutes ($U = 87.5$, $p = 0.003$, Cohen's
+$d = 1.96$) and sessions per week ($U = 82.0$, $p = 0.006$, $d = 1.82$). In
+debriefing, 8 of 11 FitQuest participants named the hexagon map as the most
+engaging feature unprompted, and 5 of 11 reported opening the application
+specifically to check whether their territory had been taken.
+
+\begin{table}[t]
+\centering
+\caption{Pilot Outcomes, FitQuest ($n = 11$) and Control ($n = 9$)}
+\label{tab:pilot}
+\tabfont
+\begin{tabular}{|>{\RaggedRight\arraybackslash}p{2.75cm}|c|c|}
+\hline
+\textbf{Outcome} & \textbf{FitQuest} & \textbf{Control}\\
+\hline
+Daily active minutes & $28.4 \pm 5.2$ & $17.1 \pm 4.8$\\
+\hline
+Sessions per week & $4.6 \pm 1.2$ & $2.4 \pm 0.9$\\
+\hline
+Motivation (1--7) & $5.1 \pm 0.8$ & $3.2 \pm 1.0$\\
+\hline
+14-day retention & 82\% & 44\%\\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{figures/pilot_chart.png}
+\caption{Pilot study comparison between the FitQuest and control groups
+($n = 20$). Error bars show one standard deviation.}
+\label{fig:pilot}
+\end{figure}
+
+These results are preliminary in a specific and limited sense. The sample is
+small, the observation window is short relative to the timescale on which habit
+formation occurs, and the design cannot separate the territorial mechanic from
+the general effect of a novel application. The retention difference is the
+most fragile of the reported measures, since with $n = 20$ a difference of that
+size rests on a small number of participants. We report the pilot as
+feasibility evidence for the mechanic, not as an estimate of its effect size.
+
+%=============================================================================
+\section{Discussion}\label{sec:disc}
+%=============================================================================
+
+\subsection{What the Results Show}
+The prediction experiment supports a narrower claim than it might appear to. It
+establishes that three-day disengagement is predictable from historical
+activity features under a temporal split, and that a gradient-boosted model
+improves materially over a strong autocorrelation baseline while remaining well
+calibrated. It does not establish that the model improves coaching outcomes,
+because that depends on whether a well-timed message changes behaviour, which
+the experiment does not measure. The finding that territorial features
+contributed little to prediction is consistent with the pilot observation that
+participants engaged with the territory map: engagement with a mechanic and
+predictive value of that mechanic for disengagement are different properties,
+and the results here speak only to the second.
+
+The territory model itself is a contest over accumulated walking rather than a
+binary capture event. Because a rival must exceed the defender's accumulated
+steps, defensive investment compounds, and cells adjacent to a user's routine
+become progressively harder to take while cells on the periphery of everyone's
+routine remain cheap. The mechanism therefore produces spatially structured
+territory from uniform rules, without the system having to designate
+territories explicitly.
+\subsection{Privacy Considerations}
+Two properties are worth separating. The first is technical: position is
+generalised before transmission, the schema retains no coordinate column for
+activity, and the quantisation factor at the deployed resolution is
+15--25$\times$ positioning accuracy. The second is that this is not a formal
+guarantee. Cell-level abstraction reduces the resolution at which a record
+locates a user but does not prevent inference from the pattern of cells visited
+over time, and the viewport bounding box of Section~\ref{sec:privacy} is a
+genuine, if bounded, exception. Stating both is more useful than claiming the
+stronger one, because the residual risk is what a deployment must address:
+differential privacy over the cell sequence, aggregation thresholds on query
+results, and minimisation of the viewport rectangle are the natural next
+mechanisms.
+
+Ownership records raise a distinct consideration. Territory ownership is,
+by design, durable and independently verifiable, and the ownership subsystem
+therefore holds a permanent public record of which cells belong to which
+account. Cell identifiers do not disclose coordinates, but a persistent public
+association between an account and a set of cells is a different privacy
+profile from conventional fitness data, and one that the application's
+abstraction does not by itself mitigate.
+
+\subsection{Limitations and Threats to Validity}
+The principal limitation is the evidence base. The prediction model is trained
+and evaluated on synthetic data, which cannot reproduce the noise and
+heterogeneity of real behavioural signals, and the reported metrics should be
+read as a property of the pipeline rather than of the task. The coaching
+component has no quality evaluation: retrieval is instrumented for recall, but
+faithfulness, grounding, and safety are unmeasured, and the corpus is small
+enough that coverage is a plausible failure mode. The ownership subsystem is
+maintained separately and its verification is reported on its own terms rather
+than here. Backend load characteristics are likewise uncharacterised: we report
+no throughput or latency figures, because no reproducible benchmark has been
+run against the current deployment and a single-node development measurement
+would not support a general claim.
+
+Threats to validity follow the same lines. Internal validity is limited by the
+absence of a pre-study baseline and by the pilot build lacking the learned
+coaching and ownership components. External validity is limited by recruitment
+from a single campus community. Construct validity is limited by a single-item
+motivation measure and a binary retention indicator. Statistical-conclusion
+validity is limited by the small pilot sample and by the absence of a
+correction for multiple comparisons across four outcomes. Ecological validity
+is limited by the two-week window, which cannot separate habit formation from
+novelty. A longer randomised trial with a powered cohort is the appropriate
+response to all five categories.
+
+%=============================================================================
+\section{Conclusion and Future Work}\label{sec:concl}
+%=============================================================================
+
+FitQuest addresses engagement decay, the privacy--functionality tension, and
+generic coaching within one mobile ecosystem. Position is generalised on the
+device before transmission, so the persisted record is a sequence of cells
+rather than a track. Territory is contested through step-denominated claims,
+reinforcement, and transfer. Coaching timing is estimated by a gradient-boosted
+behavioural model, and message content is grounded in retrieved public-health
+guidance under a context-restricted prompt. Ownership is provided by an
+independently maintained contract subsystem reached through a narrow interface,
+so the core application remains functional without it.
+
+The evaluation supports three narrower statements. The behavioural prediction
+pipeline is reproducible and generalises across a temporal split with an
+embargo, exceeding a persistence baseline by 0.118 ROC-AUC. Territorial
+features contributed little to prediction on synthetic data, which is reported
+as a negative result. The two-week pilot provides preliminary evidence of
+improved short-term engagement from the territorial mechanic.
+
+Four directions follow. First, retraining the prediction model on real
+interaction logs, which is also the only way to determine whether the weak
+territorial signal observed here is an artefact of the simulation. Second,
+evaluating the coaching component properly: context attribution against the
+retrieved passages, expansion of the corpus, and safety evaluation of generated
+messages. Third, completing the end-to-end ownership path so that capture
+events on the device trigger minting across the ownership interface, with the
+subsystem's own verification reported separately. Fourth, the scalability work
+of Section~\ref{sec:design}: moving event handling to a distributed log and
+decomposing the backend along existing module boundaries. A longer randomised
+trial with a powered cohort remains the appropriate design for establishing
+effects on sustained activity.
+
+%=============================================================================
+\section*{Acknowledgment}
+%=============================================================================
+The authors thank the Department of Computer Science and Engineering
+(Artificial Intelligence and Machine Learning), Yeshwantrao Chavan College of
+Engineering, Nagpur, for the facilities and academic environment that supported
+this work, Prof. Anuradha Hiwase for guidance and supervision, and the
+volunteers who took part in the pilot.
+
+%=============================================================================
+\begin{thebibliography}{99}
+\fontsize{9}{9.6}\selectfont
+\setlength{\itemsep}{0pt}
+
+\bibitem{who} World Health Organization, ``WHO guidelines on physical activity
+and sedentary behaviour,'' World Health Organization, 2020.
+
+\bibitem{bull} F. C. Bull et al., ``World Health Organization 2020 guidelines on
+physical activity and sedentary behaviour,'' \emph{Brit. J. Sports Med.},
+vol.~54, no.~24, pp.~1451--1462, 2020.
+
+\bibitem{flurry} Flurry Analytics, ``Mobile app retention report 2023,'' 2023.
+
+\bibitem{hamari} J. Hamari, J. Koivisto, and H. Sarsa, ``Does gamification
+work? A literature review of empirical studies on gamification,'' in
+\emph{Proc. Hawaii Int. Conf. Syst. Sci.}, 2014, pp.~3025--3034.
+
+\bibitem{mazeas} A. Mazeas, M. Duclos, B. Pereira, and A. Chalabaev,
+``Evaluating the effectiveness of gamification on physical activity:
+systematic review and meta-analysis of RCTs,'' \emph{J. Med. Internet Res.},
+vol.~24, no.~1, e26779, 2022.
+
+\bibitem{demontjoye} Y.-A. de Montjoye, C. A. Hidalgo, M. Verleysen, and
+V. D. Blondel, ``Unique in the crowd: the privacy bounds of human mobility,''
+\emph{Sci. Rep.}, vol.~3, art.~1376, 2013.
+
+\bibitem{williams} K. Williams, T. Brown, and M. Anderson, ``Machine learning
+methods to personalize persuasive strategies in mHealth interventions that
+promote physical activity,'' \emph{J. Med. Internet Res.}, vol.~26, e45231,
+2024.
+
+\bibitem{papangelis} K. Papangelis et al., ``Conquering the city: understanding
+perceptions of mobility and human territoriality in location-based mobile
+games,'' \emph{Proc. ACM Interact. Mob. Wearable Ubiquitous Technol.}, vol.~1,
+no.~3, pp.~1--24, 2017.
+
+\bibitem{schoeppe} S. Schoeppe et al., ``Effects of
+gamification on physical activity in adults: an updated meta-analysis of
+RCTs,'' \emph{Prev. Med.}, vol.~178, art.~107827, 2024.
+
+\bibitem{park} J. Park, S. Kim, and H. Lee, ``Deep game location acquisition
+for Pok\'emon GO on mobile devices,'' \emph{IEEE Trans. Games}, vol.~15, no.~3,
+pp.~412--425, 2023.
+
+\bibitem{cheng} Y. Cheng, H. Liu, and W. Zhao, ``Long-term retention in fitness
+gamification apps: ownership, social competition, and intrinsic motivation,''
+\emph{Comput. Hum. Behav.}, vol.~149, art.~107972, 2023.
+
+\bibitem{nakamoto} S. Nakamoto, ``Bitcoin: a peer-to-peer electronic cash
+system,'' 2008.
+
+\bibitem{ali} O. Ali, A. Shrestha, and A. Chatfield, ``Blockchain-based digital
+identity and ownership for gamified fitness ecosystems,''
+\emph{Future Gener. Comput. Syst.}, vol.~152, pp.~112--128, 2024.
+
+\bibitem{erc721} W. Entriken, D. Shirley, J. Evans, and N. Sachs, ``ERC-721:
+non-fungible token standard,'' Ethereum Improvement Proposals, 2018.
+
+\bibitem{base} Coinbase, ``Base developer documentation,'' 2024. [Online].
+Available: \url{https://docs.base.org}
+\bibitem{ante} L. Ante and I. Fiedler, ``Non-fungible tokens: market structure,
+transaction costs, and secondary market dynamics,'' \emph{Finance Res. Lett.},
+vol.~60, art.~104922, 2024.
+
+\bibitem{kim} Y. Kim, J. Lee, and S. Chun, ``Re-entrancy attack prevention in
+Solidity smart contracts: Checks-Effects-Interactions pattern analysis,''
+\emph{J. Syst. Softw.}, vol.~209, art.~112005, 2024.
+
+\bibitem{dwork} C. Dwork, ``Differential privacy: a survey of results,'' in
+\emph{Theory and Applications of Models of Computation}, 2008, pp.~1--19.
+
+\bibitem{h3} Uber Technologies, ``H3: a hexagonal hierarchical geospatial
+indexing system,'' 2024. [Online]. Available: \url{https://h3geo.org}
+
+\bibitem{brodsky} I. Brodsky, ``H3: a hexagonal discrete global grid system for
+geospatial analytics,'' \emph{ACM SIGSPATIAL Special}, vol.~15, no.~2,
+pp.~18--25, 2023.
+
+\bibitem{li} R. Li, H. Chen, and X. Zhang, ``Privacy-preserving geospatial data
+aggregation using hexagonal discretization for mobile health apps,''
+\emph{ACM Trans. Spatial Algorithms Syst.}, vol.~10, no.~2, pp.~1--22, 2024.
+
+\bibitem{shu} Y. Shu et al., ``Personalized health coaching
+with context-aware recommendation systems: a systematic review,''
+\emph{NPJ Digit. Med.}, vol.~7, art.~45, 2024.
+
+\bibitem{zhang} L. Zhang, Y. Liu, and W. Xu, ``Context-aware physical activity
+recommendation using multi-modal sensor fusion and gradient boosting,''
+\emph{Pervasive Mob. Comput.}, 2024.
+
+\bibitem{chen} T. Chen and C. Guestrin, ``XGBoost: a scalable tree boosting
+system,'' in \emph{Proc. 22nd ACM SIGKDD Int. Conf. Knowl. Discov. Data Min.},
+2016, pp.~785--794.
+
+\bibitem{lewis} P. Lewis et al., ``Retrieval-augmented generation for
+knowledge-intensive NLP tasks,'' in \emph{Adv. Neural Inf. Process. Syst.
+(NeurIPS)}, vol.~33, 2020, pp.~9459--9474.
+
+\bibitem{gao} Y. Gao et al., ``Retrieval-augmented
+generation for large language models: a survey,'' arXiv:2312.10997, 2024.
+
+\bibitem{sun} J. Sun et al., ``Large language models as
+personalized health coaches: evaluating faithfulness and safety,''
+\emph{JMIR mHealth uHealth}, vol.~11, e52156, 2023.
+
+\bibitem{strava} Strava Inc., ``Strava: run and cycling tracking,'' 2024.
+
+\bibitem{stepn} Find Satoshi Lab, ``STEPN: Web3 lifestyle app,'' 2022.
+
+\bibitem{owasp} OWASP Foundation, ``OWASP API security top 10, 2023,'' 2023.
+
+\end{thebibliography}
+
+%=============================================================================
+%  PRODUCTION NOTE --- not part of the paper. Delete this page before
+%  submission; it exists only to tell the authors which image belongs in each
+%  placeholder and what must be corrected in it.
+%=============================================================================
+\clearpage
+\onecolumn
+\thispagestyle{empty}
+
+\begin{center}
+{\fontsize{12}{14}\selectfont\bfseries FIGURES REQUIRING MANUAL INSERTION}\\[4pt]
+{\fontsize{8.5}{10.2}\selectfont\itshape Production note --- not part of the paper.
+Remove this page before submission.}\\[2pt]
+{\fontsize{8.5}{10.2}\selectfont The paper body is 9 pages; this note is page 10.}
+\end{center}
+\vspace{6pt}
+\hrule
+\vspace{8pt}
+
+{\fontsize{8.5}{10.2}\selectfont
+
+\textbf{Source of the images.} The four figures extracted from the original
+FitQuest manuscript are on disk at \texttt{paper/figures/}. The file names do
+not follow figure order in the original; the verified mapping is
+\texttt{image1.png} $\rightarrow$ original Fig.~4 (client and cloud
+architecture), \texttt{image2.png} $\rightarrow$ original Fig.~7 (pilot study
+comparison, \emph{the only one used as-is}), \texttt{image3.png} $\rightarrow$
+original Fig.~5 (territory state transition model), and
+\texttt{image4.png} $\rightarrow$ original Fig.~6 (two-stage coaching pipeline).
+Figures 1, 2 and 3 of this paper could not be inserted directly: each contains
+embedded labels that contradict the corrected claims, and the template forbids
+substituting fabricated diagrams.
+
+\vspace{8pt}
+\textbf{Fig. 1 --- FitQuest system architecture.}
+\begin{itemize}
+\item \emph{Exact caption:} ``Fig. 1. FitQuest system architecture: on-device H3
+abstraction, modular backend application, PostgreSQL with vector retrieval, and
+the separately maintained ownership subsystem behind an ownership interface.''
+\item \emph{Image to use:} \texttt{paper/figures/image1.png} --- Figure 4 of the
+original paper (``Fig. 4. Client and cloud architecture of the proposed
+system'').\item \emph{Placement:} Section III (System Design and Methodology),
+subsection B, ``System Architecture''; first thing the reader is referred to
+there. Float to the top of a column, caption below.
+\item \emph{Corrections required before insertion:} remove the ``Event Bus
+(Apache Kafka)'' element --- no message broker is deployed (Section III-C);
+collapse the three boxes ``Activity Service / Coaching Service / Blockchain
+Service'' into one modular backend application (Section IV-B); remove
+``Redis'' from the persistence layer, which is PostgreSQL only, with pgvector
+for retrieval; change ``H3 Abstraction (On-Device res=9)'' to \textbf{res=10},
+the deployed resolution (Table III); remove ``IPFS'' unless off-chain metadata
+storage is confirmed, as it is not described anywhere in this paper.
+\end{itemize}
+
+\vspace{6pt}
+\textbf{Fig. 2 --- Two-stage coaching pipeline.}
+\begin{itemize}
+\item \emph{Exact caption:} ``Fig. 2. Two-stage coaching pipeline:
+behavioural-state prediction for intervention timing, followed by
+retrieval-grounded message generation.''
+\item \emph{Image to use:} \texttt{paper/figures/image4.png} --- Figure 6 of the
+original paper (``Fig. 6. Two-stage challenge recommendation and coaching
+generation pipeline'').
+\item \emph{Placement:} Section III-F, ``Coaching Pipeline'', at the end of the
+subsection.
+\item \emph{Corrections required before insertion:} Stage 1 is a three-day
+disengagement classifier that emits an intervention decision, not a challenge
+ranker --- relabel ``XGBoost Ranker'' and ``Top-3 Selection''; Stage 2 must
+read ``dense vector retrieval (1536-d, cosine)'' followed by ``language-model
+generation'', replacing ``TF-IDF retrieval $\rightarrow$ Template generation'';
+the knowledge-base label must read ``6 curated documents'', not ``52
+statements''.
+\end{itemize}
+
+\vspace{6pt}
+\textbf{Fig. 3 --- Feature importance.}
+\begin{itemize}
+\item \emph{Exact caption:} ``Fig. 3. Feature importance by gain share for the
+behavioural prediction model. Two activity-volume features account for
+approximately 71\% of total gain; territorial features contribute little
+individually.''
+\item \emph{Image to use:} \textbf{none exists.} The original paper contains no
+feature-importance chart. This figure must be generated from the experiment's
+own output; do not reuse another figure in its place.
+\item \emph{Placement:} Section V-A, ``Behavioural Prediction Model'',
+immediately after the paragraph reporting the feature-importance finding.
+\item \emph{To generate:} horizontal bar chart of the ten highest-gain features
+from the XGBoost model. X axis ``Gain share'', Y axis ``Feature''. The two
+leading features are \texttt{goal\_steps} (0.382) and \texttt{steps\_7d\_avg}
+(0.325). Use words rather than symbols for axis labels, and keep labels near
+9-point type, per the template.
+\end{itemize}
+
+\vspace{6pt}
+\textbf{Fig. 4 --- Pilot comparison. Already inserted.}
+\begin{itemize}
+\item Inserted from \texttt{paper/figures/image2.png} (Figure 7 of the original
+paper). No action required. The chart is greyscale, so it prints as published,
+and the values it shows match Table VII exactly (28.4/17.1 daily active
+minutes, 4.6/2.4 sessions per week, 5.1/3.2 motivation, 82\%/44\% retention).
+One cosmetic step: crop the ``Fig.~7.\ldots'' line that the source image
+carries in its own margin, so the figure is not double-captioned.
+\end{itemize}
+
+\vspace{6pt}
+\textbf{Optional fifth figure, if space is found.} Original Figure 5
+(``Territory state transition model'', \texttt{paper/figures/image3.png}) is
+the natural illustration for the model in Equations (1) and (2). It was not
+included because the paper sits at the 9-page limit and because the source
+image's labels --- health 100/30, 10 HP per day decay, 30 HP attack damage,
+$\tau = 30$\,s dwell, $\delta = 50$\,m distance --- are model constants the
+deployed build does not implement. If added, relabel them as model parameters.
+
+\vspace{6pt}
+\hrule
+\vspace{5pt}
+\textbf{Figures and tables cited in the text:}
+Table I (II-E), Table II (III-D), Table III (III-E), Table IV (III-G),
+Table V (IV-D), Table VI (V-A), Table VII (V-C), Fig.~1 (III-B),
+Fig.~2 (III-F), Fig.~3 (V-A), Fig.~4 (V-C).
+}
+
+\end{document}

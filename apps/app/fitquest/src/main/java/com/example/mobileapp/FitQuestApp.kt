@@ -2,6 +2,7 @@ package com.example.mobileapp
 
 import android.app.Application
 import android.util.Log
+import com.example.mobileapp.core.config.BackendConfigResolver
 import com.example.mobileapp.core.session.AccountScopeCoordinator
 import com.example.mobileapp.core.tts.CoachingSpeechController
 import com.example.mobileapp.di.appModule
@@ -24,6 +25,24 @@ class FitQuestApp : Application() {
             val koinApplication = startKoin {
                 androidContext(this@FitQuestApp)
                 modules(appModule)
+            }
+            // Gate A: settle the backend URL before anything can use it.
+            // Resolving the resolver reads the cached value synchronously, so
+            // the right host is in force before MainActivity exists and an
+            // offline launch is unaffected; start() then kicks the process's one
+            // background refresh, which lands well before the first screen has
+            // anything to send. A failure here is contained: the compiled
+            // BuildConfig URL is already in force and is a working backend for
+            // every build except one whose service has moved.
+            try {
+                koinApplication.koin.get<BackendConfigResolver>().start()
+            } catch (e: Exception) {
+                Log.e(
+                    "FitQuestApp",
+                    "Backend configuration start failed — the compiled backend " +
+                        "URL stays in force",
+                    e
+                )
             }
             // M8.4: start the app-scoped voice-coaching observer. Koin is lazy,
             // so resolving the controller also constructs the native TTS engine

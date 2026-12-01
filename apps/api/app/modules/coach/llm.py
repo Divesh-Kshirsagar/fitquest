@@ -12,16 +12,41 @@ API keys travel in headers (``x-goog-api-key`` or ``Authorization:
 Bearer``) and never appear in errors, logs, or responses. No test in
 this repository performs a real API call — the coach service and the
 API tests inject fakes.
+
+A rejected provider call is logged server-side with a sanitized upstream
+reason (status + redacted, truncated body). The raised error, and with it
+the 502 detail the router forwards, still carries only the status — but
+the log makes an expired credential distinguishable from a rate limit
+(2026-10-14: an expired AgentRouter token returned 401 with only
+``HTTP 401`` visible, hiding the cause).
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Protocol, runtime_checkable
 
 import httpx
 
 from app.core.config import settings
 from app.modules.rag.providers import GEMINI_API_BASE
+
+logger = logging.getLogger(__name__)
+
+
+def _upstream_reason(response: httpx.Response, api_key: str) -> str:
+    """Return a short, sanitized reason from a failed provider response.
+
+    Provider error bodies are what separate "this token has expired" from a
+    rate limit or a malformed request. The key is redacted first, so a body
+    that echoes the credential cannot leak it into the log, and the result
+    is collapsed and truncated to keep log lines single-line and bounded.
+    """
+    body = getattr(response, "text", "") or ""
+    if api_key:
+        body = body.replace(api_key, "<redacted>")
+    collapsed = " ".join(body.split())
+    return collapsed[:200] if collapsed else "<empty body>"
 
 
 @runtime_checkable
@@ -125,6 +150,12 @@ class GeminiLLMProvider:
                 f"Gemini LLM request failed: {type(exc).__name__}"
             ) from exc
         if response.status_code != 200:
+            logger.warning(
+                "Gemini LLM API returned HTTP %s (model %s): %s",
+                response.status_code,
+                self._model,
+                _upstream_reason(response, self._api_key),
+            )
             raise LLMProviderError(
                 f"Gemini LLM API returned HTTP {response.status_code} "
                 f"(model {self._model})"
@@ -211,6 +242,12 @@ class AgentRouterLLMProvider:
                 f"AgentRouter LLM request failed: {type(exc).__name__}"
             ) from exc
         if response.status_code != 200:
+            logger.warning(
+                "AgentRouter LLM API returned HTTP %s (model %s): %s",
+                response.status_code,
+                self._model,
+                _upstream_reason(response, self._api_key),
+            )
             raise LLMProviderError(
                 f"AgentRouter LLM API returned HTTP {response.status_code} "
                 f"(model {self._model})"

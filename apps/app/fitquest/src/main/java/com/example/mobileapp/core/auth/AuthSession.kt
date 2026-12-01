@@ -100,6 +100,27 @@ class AuthSession(
     }
 
     /**
+     * Register a new account.
+     *
+     * When Supabase issues a session (email confirmation turned off) it is
+     * adopted through exactly the same [adopt] the sign-in path uses, so the
+     * registered user is simply a signed-in user: the same tokens in the same
+     * encrypted store, the same bearer interceptor, the same 401 refresh, the
+     * same [state] the rest of the app scopes itself by. Registration adds a
+     * way to *obtain* a session, not a second kind of session.
+     *
+     * When no session comes back — the project requires email confirmation —
+     * nothing is adopted and the session is left exactly as it was. A signup
+     * attempt must never sign anybody out or half-install a credential-less
+     * session: there is no token to install, and [state] stays whatever it was.
+     */
+    suspend fun signUp(email: String, password: String): SupabaseAuthClient.SignUpOutcome {
+        val outcome = client.signUp(email, password)
+        if (outcome is SupabaseAuthClient.SignUpOutcome.SessionCreated) adopt(outcome.tokens)
+        return outcome
+    }
+
+    /**
      * Re-establish a session at startup, refreshing only if the stored access
      * token is expired or about to be.
      *

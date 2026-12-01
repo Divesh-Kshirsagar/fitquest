@@ -2,6 +2,7 @@ package com.example.mobileapp.di
 
 import com.example.mobileapp.core.auth.AuthInterceptor
 import com.example.mobileapp.core.auth.TokenRefreshAuthenticator
+import com.example.mobileapp.core.config.BackendEndpoint
 import com.example.mobileapp.core.network.CoachingWsClient
 import com.example.mobileapp.core.network.FitQuestApi
 import okhttp3.Authenticator
@@ -152,6 +153,30 @@ class AppModuleGraphTest {
             "the process must hold exactly one TokenRefreshAuthenticator",
             first,
             second,
+        )
+    }
+
+    /**
+     * The backend URL, from the same angle.
+     *
+     * Both transports — the REST rewriter and the coaching socket — declare
+     * `BackendEndpoint`, and the resolver that changes it is a different object
+     * on purpose (it needs a `Context`, and this test must not). That split is
+     * what keeps this file runnable in a plain JVM test, so the endpoint itself
+     * is the one binding that has to be reachable without one.
+     */
+    @Test
+    fun the_container_can_build_the_backend_endpoint_the_transports_read() {
+        val endpoint = koin.getOrNull<BackendEndpoint>()
+        assertNotNull(
+            "no definition for BackendEndpoint — the REST rewriter and the coaching " +
+                "socket both declare it, so neither client can be built without it",
+            endpoint,
+        )
+        assertTrue(
+            "the compiled backend url must never be blank, it is the address a " +
+                "request falls back to: '${endpoint!!.current}'",
+            endpoint.current.isNotBlank(),
         )
     }
 }

@@ -107,6 +107,14 @@ android {
     // The base URL field lives in the flavors, NOT defaultConfig, so each
     // variant is pinned by its flavor. Variants: <flavor><buildType>, e.g.
     // railwayDebug / localDebug.
+    //
+    // Each flavor also carries its own backend-URL POLICY (which hosts it will
+    // accept from the remote config row, and whether plain http is allowed).
+    // The policy is compiled in and is deliberately NOT overridable at
+    // runtime: a remotely-supplied URL decides where every request's
+    // `Authorization: Bearer <user access token>` is sent, so which hosts may
+    // ever be named has to be something only a new APK can change. See
+    // core/config/BackendUrlPolicy.kt.
     flavorDimensions += "backend"
     productFlavors {
         create("railway") {
@@ -114,11 +122,29 @@ android {
             // Production: the deployed Railway backend. Deliberately NOT
             // env-overridable (no envOrDefault) so a local .env carrying a
             // LAN IP can never leak into the production APK.
+            //
+            // Corrected 2026-10-14 from `fitquest-api-production.up.railway.app`,
+            // which no longer exists on Railway — it answers
+            // `{"code":404,"message":"Application not found"}` — to the live
+            // service. This value remains the app's fallback whenever the
+            // remote configuration below has never been fetched.
             buildConfigField(
                 "String",
                 "BACKEND_BASE_URL",
-                "\"https://fitquest-api-production.up.railway.app/\"",
+                "\"https://fitquestv1-production.up.railway.app/\"",
             )
+            // Comma-separated. An entry beginning with `.` matches any
+            // subdomain of it; any other entry must equal the host exactly.
+            // A leading-dot suffix (rather than the exact host) is what makes
+            // an ordinary Railway service rename survivable without shipping a
+            // new APK — the point of this feature. Moving to a custom domain
+            // would still require one.
+            buildConfigField("String", "ALLOWED_BACKEND_HOSTS", "\".up.railway.app\"")
+            buildConfigField("boolean", "BACKEND_ALLOWS_INSECURE", "false")
+            // Gate A Q3 (staged rollout): enabled for railwayDebug so the
+            // remote path can be verified on a device before release builds
+            // depend on it. AppModule gates release separately.
+            buildConfigField("boolean", "BACKEND_REMOTE_CONFIG_ENABLED", "true")
         }
         create("local") {
             dimension = "backend"
@@ -131,6 +157,15 @@ android {
             //   device:    http://<LAPTOP_LAN_IP>:8000/
             val backendBaseUrl = envOrDefault("BACKEND_BASE_URL", "http://10.0.2.2:8000/")
             buildConfigField("String", "BACKEND_BASE_URL", "\"$backendBaseUrl\"")
+            // Empty allowlist = any host, and plain http is expected: this
+            // flavor exists to talk to a laptop on the LAN, whose address is
+            // only ever known when the developer runs the build.
+            buildConfigField("String", "ALLOWED_BACKEND_HOSTS", "\"\"")
+            buildConfigField("boolean", "BACKEND_ALLOWS_INSECURE", "true")
+            // Remote configuration is OFF for this flavor by design. A row in
+            // the shared Supabase project must never be able to redirect a
+            // developer's build away from the laptop they are pointing at.
+            buildConfigField("boolean", "BACKEND_REMOTE_CONFIG_ENABLED", "false")
         }
     }
 

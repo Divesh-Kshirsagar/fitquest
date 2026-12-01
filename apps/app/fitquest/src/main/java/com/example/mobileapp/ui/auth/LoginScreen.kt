@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,10 +59,11 @@ import org.koin.compose.koinInject
  * `/api/v1` route requires a verified token, a guest session would reach a
  * server that answers 401 to everything.
  *
- * The screen deliberately has no sign-up form: accounts are created in the
- * Supabase dashboard by the operator, so this app can only ever sign in to an
- * account that already exists. Offering a "create account" button that had
- * nowhere to post would be worse than not having one.
+ * This screen used to be sign-in only, because there was no way to create an
+ * account from the app and a "create account" button with nowhere to post would
+ * have been worse than none. [SignUpScreen] closed that gap: registration now
+ * posts to Supabase Auth's own `signup` endpoint, which is the only component
+ * that should ever see the user's password.
  */
 class LoginScreen : Screen {
 
@@ -216,6 +218,18 @@ class LoginScreen : Screen {
                         Spacer(modifier = Modifier.size(12.dp))
                     }
                     Text(if (submitting) "Signing in…" else "Sign in")
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Disabled while a sign-in is in flight, so a stray tap cannot
+                // push the signup screen out from under a request that is about
+                // to replace the whole back stack.
+                TextButton(
+                    onClick = { navigator.push(SignUpScreen()) },
+                    enabled = !submitting,
+                ) {
+                    Text("Create account")
                 }
             }
         }

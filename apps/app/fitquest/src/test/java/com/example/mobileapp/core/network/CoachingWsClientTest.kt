@@ -25,6 +25,11 @@ class CoachingWsClientTest {
 
     private val userId = "00000000-0000-0000-0000-000000000001"
 
+    private companion object {
+        /** The pre-existing fixed endpoint; kept so every older test reads as it did. */
+        const val TEST_WS_URL = "ws://test/api/v1/ws/coaching"
+    }
+
     private val context = FitnessContextResponse(
         user_id = userId,
         total_lifetime_steps = 1000,
@@ -135,6 +140,7 @@ class CoachingWsClientTest {
 
     private class FakeSocketFactory : CoachingSocketFactory {
         val sockets = mutableListOf<FakeSocket>()
+        val urls = mutableListOf<String>()
         val scripts = ArrayDeque<(FakeSocket) -> Unit>()
         var connectCount = 0
             private set
@@ -145,6 +151,7 @@ class CoachingWsClientTest {
 
         override fun connect(url: String, callbacks: CoachingSocketCallbacks): CoachingSocket {
             connectCount++
+            urls += url
             val socket = FakeSocket(callbacks)
             sockets += socket
             // A script drives this connection (fail/close), otherwise default
@@ -169,8 +176,12 @@ class CoachingWsClientTest {
         store: RecordingStore,
         maxReconnectAttempts: Int = 5,
         onStatus: (CoachingWsStatus) -> Unit = {},
+        // The provider is read per connect attempt (runtime-configurable backend
+        // URL), so the default fixed lambda reproduces the fixed-string
+        // behaviour every older test was written against.
+        urlProvider: () -> String = { TEST_WS_URL },
     ): CoachingWsClient = CoachingWsClient(
-        url = "ws://test/api/v1/ws/coaching",
+        urlProvider = urlProvider,
         socketFactory = factory,
         messageParser = CoachingWsMessageParser::parse,
         onLiveCoach = store::publish,
@@ -501,6 +512,53 @@ class CoachingWsClientTest {
             "wss://fitquest.example.com/api/v1/ws/coaching",
             coachingWsUrl("https://fitquest.example.com/")
         )
+    }
+
+    // ── Runtime-configurable endpoint ────────────────────────────────────────
+    // The backend URL can change at runtime (core.config.BackendConfigResolver),
+    // so the socket must read it at connect time rather than capture it once.
+
+    @Test
+    fun `a changed backend url is used by the next connect`() {
+        val factory = FakeSocketFactory()
+        var base = "https://old.example.com/"
+        val ws = client(factory, RecordingStore(), urlProvider = { coachingWsUrl(base) })
+
+        ws.connect()
+        assertEquals(listOf("wss://old.example.com/api/v1/ws/coaching"), factory.urls)
+        ws.disconnect()
+
+        // The remote configuration moved the backend mid-session.
+        base = "https://new.example.com/"
+        ws.connect()
+        assertEquals(
+            listOf(
+                "wss://old.example.com/api/v1/ws/coaching",
+                "wss://new.example.com/api/v1/ws/coaching",
+            ),
+            factory.urls,
+        )
+        ws.disconnect()
+    }
+
+    @Test
+    fun `a reconnect after an unexpected close picks up the new backend url`() {
+        // The stronger case: no disconnect() in between, so a value captured at
+        // construction would survive here and the reconnect would go to the host
+        // the app has already stopped using.
+        val factory = FakeSocketFactory()
+        var base = "https://old.example.com/"
+        val ws = client(factory, RecordingStore(), urlProvider = { coachingWsUrl(base) })
+
+        ws.connect()
+        assertEquals("wss://old.example.com/api/v1/ws/coaching", factory.urls.single())
+
+        base = "https://new.example.com/"
+        factory.sockets.single().closeFromServer()
+
+        assertEquals(2, factory.connectCount)
+        assertEquals("wss://new.example.com/api/v1/ws/coaching", factory.urls.last())
+        ws.disconnect()
     }
 
     private class FakePullApi(
